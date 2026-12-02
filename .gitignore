@@ -29,3 +29,20 @@ env/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Midstone 7 runtime artifacts
+data/
+indexes/
+.indexes/
+.cache/
+traces/
+g07_sql_chat.json
+agent_history.db
+
+
+# Midstone 7 runtime artifacts
+data/
+indexes/.indexes/.cache/
+traces/
+g07_sql_chat.json
+agent_history.db
