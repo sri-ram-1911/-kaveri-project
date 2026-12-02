@@ -1,0 +1,48 @@
+# Credentials and local configuration
+.env
+.env.*
+!.env.example
+
+# Local databases and exports
+*.db
+*.sqlite
+*.sqlite3
+*.csv
+*.zip
+ollama_models/
+
+# Runtime conversation logs may contain user or business data
+run_log.jsonl
+
+# Python and test artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+env/
+
+# Editors and OS files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Midstone 7 runtime artifacts
+data/
+indexes/
+.indexes/
+.cache/
+traces/
+g07_sql_chat.json
+agent_history.db
+
+
+# Midstone 7 runtime artifacts
+data/
+indexes/.indexes/.cache/
+traces/
+g07_sql_chat.json
+agent_history.db
