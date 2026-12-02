@@ -8,6 +8,7 @@ earlier question and the SQL that answered it, so "And in 2023?" is read as
 from __future__ import annotations
 
 import json
+import re
 
 from langchain_core.chat_history import InMemoryChatMessageHistory
 from langchain_core.messages import AIMessage, HumanMessage
@@ -28,6 +29,29 @@ FOLLOW_UP = ("Earlier questions in this conversation are above, each with the SQ
              "replace only the old date range with the newly requested year. Before answering, "
              "compare the new SQL with the previous SQL and verify that every unchanged filter "
              "is still applied.")
+
+
+def _where_predicates(sql: str) -> list[str]:
+    match = re.search(r"\bWHERE\b(.*?)(?=\bGROUP\s+BY\b|\bORDER\s+BY\b|\bLIMIT\b|$)",
+                      sql, flags=re.I | re.S)
+    if not match:
+        return []
+    return [part.strip().strip("() ") for part in re.split(r"\s+AND\s+", match.group(1), flags=re.I)
+            if part.strip()]
+
+
+def _normal_predicate(value: str) -> str:
+    return re.sub(r"\s+", "", value).lower()
+
+
+def _missing_prior_filters(previous_sql: str, new_sql: str, question: str) -> list[str]:
+    """Find unchanged prior WHERE predicates omitted by a follow-up query."""
+    previous = _where_predicates(previous_sql)
+    current = {_normal_predicate(x) for x in _where_predicates(new_sql)}
+    changes_year = bool(re.search(r"\b(?:19|20)\d{2}\b", question))
+    required = [p for p in previous
+                if not (changes_year and re.search(r"\b(?:order_)?date\b", p, re.I))]
+    return [p for p in required if _normal_predicate(p) not in current]
 
 
 def schema_for(tables: list[str]) -> str:
@@ -70,6 +94,18 @@ class SqlChain:
         inputs = {"system": system, "examples": _few_shot(), "history": self.history.messages,
                   "question": question}
         sql = str(parse_json(self.chain.invoke(inputs)).get("sql", "")).strip().rstrip(";")
+        previous_sql = next((str(parse_json(m.content).get("sql", ""))
+                             for m in reversed(self.history.messages)
+                             if isinstance(m, AIMessage) and m.content), "")
+        missing = _missing_prior_filters(previous_sql, sql, question) if previous_sql else []
+        if missing:
+            inputs["question"] = (f"{question}\n\nThis is a follow-up to the previous SQL. Preserve these "
+                                  f"unchanged WHERE predicates exactly: {json.dumps(missing)}. "
+                                  'Return only JSON: {"sql": "..."}')
+            sql = str(parse_json(self.chain.invoke(inputs)).get("sql", "")).strip().rstrip(";")
+            missing = _missing_prior_filters(previous_sql, sql, question)
+            if missing:
+                raise ValueError("Follow-up SQL omitted unchanged prior filters: " + "; ".join(missing))
         try:
             cols, rows = run_select(sql)
         except ValueError:              # check_sql refused it: never 'repair' that
