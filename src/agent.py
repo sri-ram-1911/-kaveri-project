@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 
 from src.lc import chat_model
 
@@ -248,19 +248,25 @@ def history_engine():
         con.execute(text("CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, task TEXT, "
                          "student_number TEXT, started_at TEXT, report TEXT)"))
         con.execute(text("CREATE TABLE IF NOT EXISTS steps (run_id TEXT, step_no INTEGER, tool TEXT, "
-                         "input TEXT, output TEXT)"))
+                         "input TEXT, output TEXT, tool_call_id TEXT)"))
+        columns = {column["name"] for column in inspect(con).get_columns("steps")}
+        if "tool_call_id" not in columns:
+            con.execute(text("ALTER TABLE steps ADD COLUMN tool_call_id TEXT"))
     return eng
 
 
-def save_run(run: dict, outputs: list[str]) -> None:
+def save_run(run: dict, outputs: list[str], tool_call_ids: list[str]) -> None:
+    if not (len(run["trace"]) == len(outputs) == len(tool_call_ids)):
+        raise ValueError("Tool trace, results, and call IDs must have matching lengths")
     with history_engine().begin() as con:
         con.execute(text("INSERT INTO runs VALUES (:run_id, :task, :student_number, :started_at, :report)"),
                     {k: run[k] for k in ("run_id", "task", "student_number", "started_at", "report")})
-        for step, output in zip(run["trace"], outputs):
-            con.execute(text("INSERT INTO steps (run_id, step_no, tool, input, output) "
-                             "VALUES (:run_id, :step_no, :tool, :input, :output)"),
+        for step, output, tool_call_id in zip(run["trace"], outputs, tool_call_ids):
+            con.execute(text("INSERT INTO steps (run_id, step_no, tool, input, output, tool_call_id) "
+                             "VALUES (:run_id, :step_no, :tool, :input, :output, :tool_call_id)"),
                         {"run_id": run["run_id"], "step_no": step["step"],
-                         "tool": step["tool"], "input": step["input"], "output": output})
+                         "tool": step["tool"], "input": step["input"], "output": output,
+                         "tool_call_id": tool_call_id})
 
 
 # ── the agent ──
@@ -286,7 +292,7 @@ class ResearchAgent:
     def run(self, task: str, student_number: str | None = None) -> dict:
         model = self.llm.bind_tools(list(self.tools.values()))
         messages = [SystemMessage(self._system()), HumanMessage(task)]
-        trace, outputs, urls = [], [], []
+        trace, outputs, tool_call_ids, urls = [], [], [], []
         usage = {"tokens_in": 0, "tokens_out": 0}
         reminded = False
         report = ""
@@ -322,6 +328,7 @@ class ResearchAgent:
                     trace_input = call["args"].get("query") or json.dumps(call["args"], ensure_ascii=False)
                     trace.append({"step": len(trace) + 1, "tool": label, "input": trace_input})
                     outputs.append(out)
+                    tool_call_ids.append(str(call["id"]))
                     urls += [u.rstrip(".,") for u in URL_RE.findall(out)]
                 messages.append(ToolMessage(wrap_untrusted(out, call["name"]), tool_call_id=call["id"]))
         report = guard_output(report)
@@ -333,7 +340,7 @@ class ResearchAgent:
         run = {"run_id": uuid.uuid4().hex, "task": task, "student_number": student_number or "",
                "started_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                "report": report, "sources": sources, "trace": trace}
-        save_run(run, outputs)
+        save_run(run, outputs, tool_call_ids)
         # For the evaluation (midstone 8): what the tools really returned, and the cost in tokens.
         self.last_details = {"tool_urls": tool_urls, **usage}
         return {k: run[k] for k in ("run_id", "task", "student_number", "report", "sources", "trace")}
