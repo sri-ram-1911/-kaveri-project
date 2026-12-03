@@ -1,9 +1,12 @@
 import json
 
+import pytest
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 
-from src.sql_chain import SqlChain, _missing_prior_filters
+from src.sql_chain import (SqlChain, _answer_value, _date_range, _missing_prior_filters,
+                           _where_predicates,
+                           _validate_product_revenue)
 
 
 def test_follow_up_preserves_entity_filter_when_year_changes():
@@ -19,6 +22,45 @@ def test_follow_up_preserves_entity_filter_when_year_changes():
     )
 
     assert _missing_prior_filters(previous, follow_up, "And in 2023?") == []
+
+
+def test_follow_up_accepts_joined_country_filter_equivalent_to_customer_subquery():
+    previous = ("SELECT SUM(total_amount) FROM orders WHERE customer_id IN "
+                "(SELECT customer_id FROM customers WHERE country = 'Germany') "
+                "AND order_date >= '2023-01-01' AND order_date < '2024-01-01'")
+    follow_up = ("SELECT p.product_name FROM orders o JOIN customers c ON c.customer_id=o.customer_id "
+                 "JOIN order_items oi ON oi.order_id=o.order_id JOIN products p ON p.product_id=oi.product_id "
+                 "WHERE c.country = 'Germany' AND o.order_date >= '2023-01-01' "
+                 "AND o.order_date < '2024-01-01' AND o.status <> 'cancelled'")
+    assert _missing_prior_filters(previous, follow_up,
+                                  "Which product earned the most from them that year?") == []
+
+
+def test_where_parser_keeps_between_and_and_subquery_conditions_intact():
+    sql = ("SELECT * FROM orders WHERE customer_id IN (SELECT customer_id FROM customers "
+           "WHERE country = 'Germany') AND order_date BETWEEN '2023-01-01' AND '2023-12-31' "
+           "AND status != 'Cancelled'")
+    assert _where_predicates(sql) == [
+        "customer_id IN (SELECT customer_id FROM customers WHERE country = 'Germany')",
+        "order_date BETWEEN '2023-01-01' AND '2023-12-31'",
+        "status != 'Cancelled'",
+    ]
+
+
+def test_date_range_equivalence_accepts_half_open_form_on_follow_up():
+    previous = ("SELECT SUM(total_amount) FROM orders WHERE customer_id IN "
+                "(SELECT customer_id FROM customers WHERE country='Germany') "
+                "AND order_date BETWEEN '2023-01-01' AND '2023-12-31' "
+                "AND status != 'Cancelled'")
+    follow_up = ("SELECT p.product_name FROM products p JOIN order_items oi "
+                 "ON p.product_id=oi.product_id JOIN orders o ON o.order_id=oi.order_id "
+                 "JOIN customers c ON c.customer_id=o.customer_id "
+                 "WHERE c.country='Germany' AND o.order_date >= '2023-01-01' "
+                 "AND o.order_date < '2024-01-01' AND o.status != 'Cancelled' "
+                 "GROUP BY p.product_name ORDER BY SUM(oi.line_total) DESC LIMIT 1")
+    assert _date_range(_where_predicates(previous)) == _date_range(_where_predicates(follow_up))
+    assert _missing_prior_filters(previous, follow_up,
+                                  "Which product earned the most from them that year?") == []
 
 
 def test_follow_up_rejects_dropped_country_filter_when_year_changes():
@@ -51,6 +93,7 @@ def test_chain_retries_model_output_when_a_follow_up_filter_is_dropped(monkeypat
         "JOIN orders o ON o.order_id=oi.order_id "
         "JOIN products p ON p.product_id=oi.product_id "
         "WHERE o.order_date >= '2023-01-01' AND o.order_date < '2024-01-01' "
+        "AND o.status != 'Cancelled' "
         "GROUP BY p.product_name ORDER BY SUM(oi.line_total) DESC LIMIT 1"
     )
     corrected = omitted_filter.replace(
@@ -74,3 +117,47 @@ def test_chain_retries_model_output_when_a_follow_up_filter_is_dropped(monkeypat
 
     assert "c.country = 'Germany'" in result["sql"]
     assert result["answer_value"]
+
+
+def test_conversation_history_is_passed_when_generating_follow_up_sql(monkeypatch):
+    generated = iter([
+        json.dumps({"sql": "SELECT SUM(total_amount) FROM orders WHERE order_date >= '2024-01-01'"}),
+        json.dumps({"sql": "SELECT SUM(total_amount) FROM orders WHERE order_date >= '2023-01-01'"}),
+    ])
+    calls = []
+
+    class RecordingChain:
+        def invoke(self, inputs):
+            calls.append({**inputs, "history": list(inputs["history"])})
+            return next(generated)
+
+    monkeypatch.setattr("src.sql_chain.schema_index.tables_for", lambda _question: ["orders"])
+    monkeypatch.setattr("src.sql_chain.run_select", lambda _sql: (["total"], [[10.0]]))
+    chain = SqlChain(llm=FakeListChatModel(responses=["unused", "unused"]))
+    chain.chain = RecordingChain()
+
+    chain.ask("What was revenue in 2024?")
+    chain.ask("And in 2023?")
+
+    history = calls[1]["history"]
+    assert len(history) == 2
+    assert isinstance(history[0], HumanMessage)
+    assert history[0].content == "What was revenue in 2024?"
+    assert isinstance(history[1], AIMessage)
+    previous_turn = json.loads(history[1].content)
+    assert "2024" in previous_turn["sql"]
+    assert previous_turn["answer_value"] == 10.0
+
+
+def test_multicolumn_product_winner_extracts_name_from_actual_result_row():
+    columns = ["product_id", "product_name", "total_revenue"]
+    actual_rows = [["P033", "Handloom Saree", 9428.88]]
+    assert _answer_value("Which product earned the most from them that year?", columns, actual_rows) == "Handloom Saree"
+
+
+def test_product_revenue_query_must_use_line_total_and_exclude_cancelled():
+    question = "Which product earned the most from them that year?"
+    with pytest.raises(ValueError, match="line_total"):
+        _validate_product_revenue(question, "SELECT SUM(o.total_amount) FROM orders o")
+    with pytest.raises(ValueError, match="cancelled"):
+        _validate_product_revenue(question, "SELECT SUM(oi.line_total) FROM order_items oi")
