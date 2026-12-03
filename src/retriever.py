@@ -47,9 +47,17 @@ def rag_chain(llm=None):
         docs = retriever.invoke(question)
         if not docs:
             return dict(rag.REFUSAL)
-        out = parse_json(model.invoke({"system": system, "context": _format(docs), "question": question}))
         read = {d.metadata["source"] for d in docs}
-        cited = [c for c in dict.fromkeys(str(x) for x in out.get("citations") or []) if c in read]
+        inputs = {"system": system, "context": _format(docs), "question": question}
+        out, cited = {}, []
+        for attempt in range(2):
+            out = parse_json(model.invoke(inputs))
+            cited = rag.normalize_citations(out.get("citations"), read)
+            if not out.get("refused") and cited:
+                break
+            if attempt == 0:
+                inputs["question"] = (question + "\nReview the supplied extracts once more. If they explicitly support an answer, "
+                                       "provide it and cite the exact source filename; refuse only when the extracts do not support it.")
         if out.get("refused") or not cited:
             return dict(rag.REFUSAL)
         days = out.get("answer_days")
