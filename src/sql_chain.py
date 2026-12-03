@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import date, timedelta
 
 from langchain_core.chat_history import InMemoryChatMessageHistory
 from langchain_core.messages import AIMessage, HumanMessage
@@ -36,22 +37,152 @@ def _where_predicates(sql: str) -> list[str]:
                       sql, flags=re.I | re.S)
     if not match:
         return []
-    return [part.strip().strip("() ") for part in re.split(r"\s+AND\s+", match.group(1), flags=re.I)
-            if part.strip()]
+    clause = match.group(1)
+    predicates = []
+    start = depth = 0
+    quote = None
+    between_needs_and = False
+    i = 0
+    while i < len(clause):
+        char = clause[i]
+        if quote:
+            if char == quote:
+                if i + 1 < len(clause) and clause[i + 1] == quote:
+                    i += 2
+                    continue
+                quote = None
+        elif char in "'\"`":
+            quote = char
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth = max(0, depth - 1)
+        elif depth == 0 and (char.isalpha() or char == "_"):
+            end = i + 1
+            while end < len(clause) and (clause[end].isalnum() or clause[end] == "_"):
+                end += 1
+            keyword = clause[i:end].casefold()
+            if keyword == "between":
+                between_needs_and = True
+            elif keyword == "and":
+                if between_needs_and:
+                    between_needs_and = False
+                else:
+                    part = clause[start:i].strip()
+                    if part:
+                        predicates.append(part)
+                    start = end
+            i = end
+            continue
+        i += 1
+    part = clause[start:].strip()
+    if part:
+        predicates.append(part)
+    return predicates
 
 
 def _normal_predicate(value: str) -> str:
     return re.sub(r"\s+", "", value).lower()
 
 
+def _date_range(predicates: list[str]) -> tuple[str, str] | None:
+    """Normalize date-only BETWEEN and half-open order_date ranges."""
+    lower = upper = None
+    for predicate in predicates:
+        between = re.search(
+            r"\border_date\b\s+BETWEEN\s+['\"](\d{4}-\d{2}-\d{2})['\"]\s+AND\s+['\"](\d{4}-\d{2}-\d{2})['\"]",
+            predicate, re.I)
+        if between:
+            start, inclusive_end = (date.fromisoformat(value) for value in between.groups())
+            candidate = (start.isoformat(), (inclusive_end + timedelta(days=1)).isoformat())
+            if lower is not None or upper is not None:
+                return None
+            lower, upper = candidate
+            continue
+        bound = re.search(
+            r"\border_date\b\s*(>=|>|<=|<)\s*['\"](\d{4}-\d{2}-\d{2})['\"]",
+            predicate, re.I)
+        if not bound:
+            continue
+        operator, raw_value = bound.groups()
+        value = date.fromisoformat(raw_value)
+        if operator in (">=", ">"):
+            if lower is not None:
+                return None
+            lower = (value + (timedelta(days=1) if operator == ">" else timedelta())).isoformat()
+        else:
+            if upper is not None:
+                return None
+            upper = (value + (timedelta(days=1) if operator == "<=" else timedelta())).isoformat()
+    return (lower, upper) if lower is not None and upper is not None else None
+
+
 def _missing_prior_filters(previous_sql: str, new_sql: str, question: str) -> list[str]:
     """Find unchanged prior WHERE predicates omitted by a follow-up query."""
     previous = _where_predicates(previous_sql)
-    current = {_normal_predicate(x) for x in _where_predicates(new_sql)}
+    current = _where_predicates(new_sql)
+
+    def normalize(item: str) -> str:
+        item = re.sub(r"\b[a-z_]\w*\.", "", item, flags=re.I)
+        return re.sub(r"\s+", "", item).casefold()
+
+    def equivalent(left: str, right: str) -> bool:
+        if normalize(left) == normalize(right):
+            return True
+        # A customer-country subquery and a joined country predicate are
+        # equivalent when both carry the same country literal.
+        country_value = re.compile(r"\bcountry\s*=\s*(['\"])(.*?)\1", re.I)
+        left_country, right_country = country_value.search(left), country_value.search(right)
+        return bool(left_country and right_country
+                    and left_country.group(2).casefold() == right_country.group(2).casefold())
+
     changes_year = bool(re.search(r"\b(?:19|20)\d{2}\b", question))
+    previous_range = _date_range(previous)
+    current_range = _date_range(current)
+    same_date_range = previous_range is not None and previous_range == current_range
     required = [p for p in previous
-                if not (changes_year and re.search(r"\b(?:order_)?date\b", p, re.I))]
-    return [p for p in required if _normal_predicate(p) not in current]
+                if not ((changes_year or same_date_range)
+                        and re.search(r"\b(?:order_)?date\b", p, re.I))]
+    return [p for p in required if not any(equivalent(p, candidate) for candidate in current)]
+
+
+def _answer_value(question: str, columns: list[str], rows: list[list]) :
+    """Extract the requested scalar from actual query rows using returned column names."""
+    if not rows:
+        return None
+    if len(rows) == 1 and len(rows[0]) == 1:
+        return rows[0][0]
+    if len(rows) == 1:
+        q = question.casefold()
+        entity_columns = (
+            ("product", ("product_name",)),
+            ("category", ("category",)),
+            ("customer", ("company_name", "customer_name")),
+            ("region", ("region_name",)),
+            ("sales head", ("sales_head",)),
+            ("country", ("country",)),
+        )
+        for phrase, preferred in entity_columns:
+            if phrase in q:
+                for name in preferred:
+                    for index, column in enumerate(columns):
+                        normalized = str(column).casefold().split(".")[-1]
+                        if normalized == name and index < len(rows[0]):
+                            return rows[0][index]
+        return rows[0][0]
+    return rows
+
+
+def _validate_product_revenue(question: str, sql: str) -> None:
+    """Reject product-revenue SQL that violates the business definition."""
+    asks_product_revenue = (re.search(r"\bproduct\b", question, re.I)
+                            and re.search(r"\b(earn|earned|earning|revenue|sales)\b", question, re.I))
+    if not asks_product_revenue:
+        return
+    if not re.search(r"\bSUM\s*\([^)]*\bline_total\b", sql, re.I):
+        raise ValueError("Product revenue must be calculated from SUM(order_items.line_total)")
+    if not re.search(r"\bstatus\b", sql, re.I) or not re.search(r"cancelled", sql, re.I):
+        raise ValueError("Product revenue must exclude cancelled orders")
 
 
 def schema_for(tables: list[str]) -> str:
@@ -97,15 +228,29 @@ class SqlChain:
         previous_sql = next((str(parse_json(m.content).get("sql", ""))
                              for m in reversed(self.history.messages)
                              if isinstance(m, AIMessage) and m.content), "")
-        missing = _missing_prior_filters(previous_sql, sql, question) if previous_sql else []
-        if missing:
-            inputs["question"] = (f"{question}\n\nThis is a follow-up to the previous SQL. Preserve these "
-                                  f"unchanged WHERE predicates exactly: {json.dumps(missing)}. "
-                                  'Return only JSON: {"sql": "..."}')
-            sql = str(parse_json(self.chain.invoke(inputs)).get("sql", "")).strip().rstrip(";")
-            missing = _missing_prior_filters(previous_sql, sql, question)
-            if missing:
+        for attempt in range(4):
+            semantic_error = None
+            try:
+                _validate_product_revenue(question, sql)
+            except ValueError as exc:
+                semantic_error = str(exc)
+            missing = _missing_prior_filters(previous_sql, sql, question) if previous_sql else []
+            if semantic_error is None and not missing:
+                break
+            if attempt == 3:
+                if semantic_error:
+                    raise ValueError(f"{semantic_error}; rejected SQL: {sql}")
                 raise ValueError("Follow-up SQL omitted unchanged prior filters: " + "; ".join(missing))
+            feedback = []
+            if semantic_error:
+                feedback.append(semantic_error + ". The SQL must use SUM(order_items.line_total) and orders.status <> 'cancelled'.")
+            if missing:
+                feedback.append("Preserve these unchanged WHERE predicates exactly: " + json.dumps(missing))
+            inputs["question"] = (f"{question}\n\nYour previous candidate SQL was: {sql}\n"
+                                  "Correct it according to the conversation history. "
+                                  "The previous candidate is invalid because: "
+                                  + " ".join(feedback) + ' Return only JSON: {"sql": "..."}')
+            sql = str(parse_json(self.chain.invoke(inputs)).get("sql", "")).strip().rstrip(";")
         try:
             cols, rows = run_select(sql)
         except ValueError:              # check_sql refused it: never 'repair' that
@@ -116,11 +261,14 @@ class SqlChain:
                                   "Join through the tables the columns belong to, and reply with the "
                                   'corrected query as JSON: {"sql": "..."}')
             sql = str(parse_json(self.chain.invoke(inputs)).get("sql", "")).strip().rstrip(";")
+            _validate_product_revenue(question, sql)
             cols, rows = run_select(sql)
         # A single-row winner query often includes both the winning name and its
         # aggregate. Return the entity in column one, as the SQL assistant does.
-        value = rows[0][0] if len(rows) == 1 and rows[0] else rows
+        value = _answer_value(question, cols, rows)
         self.history.add_user_message(question)
-        self.history.add_ai_message(json.dumps({"sql": sql}))
+        answer = str(value) if value is not None else "No matching rows."
+        self.history.add_ai_message(json.dumps({"sql": sql, "answer_value": value}, default=str))
         return {"question": question, "sql": sql, "tables": tables, "answer_value": value,
-                "answer": f"{value}" if not isinstance(value, list) else f"{len(rows)} rows"}
+                "answer": answer, "columns": cols, "result_rows": rows,
+                "database": engine.url.database if engine.dialect.name == "sqlite" else engine.dialect.name}
