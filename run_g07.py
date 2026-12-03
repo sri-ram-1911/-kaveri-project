@@ -26,15 +26,30 @@ TASKS = {
 
 
 def sql():
-    from src.sql_chain import SqlChain
+    from src.sql_chain import SqlChain, _answer_value
     chain = SqlChain()
     turns = []
+    audit = []
     for tid, q in TURNS.items():
         out = chain.ask(q)
+        from src.sql_assistant import run_select
+        columns, actual_rows = run_select(out["sql"])
+        if columns != out["columns"] or actual_rows != out["result_rows"]:
+            raise AssertionError(f"{tid}: independent SQL execution did not match the chain result")
+        independently_extracted = _answer_value(q, columns, actual_rows)
+        if independently_extracted != out["answer_value"]:
+            raise AssertionError(f"{tid}: answer_value does not match actual query rows")
         print(tid, out["answer_value"], "|", out["sql"])
         turns.append({"id": tid, **{k: out[k] for k in ("question", "sql", "answer_value", "answer")}})
+        audit.append({"turn_id": tid, "question": q, "sql": out["sql"],
+                      "database": out["database"], "columns": columns,
+                      "actual_sql_result": actual_rows,
+                      "answer_value": out["answer_value"], "answer": out["answer"],
+                      "validation_status": "passed"})
     with open("g07_sql_chat.json", "w", encoding="utf-8") as f:
         json.dump({"turns": turns}, f, indent=2, default=str)
+    with open("g07_sql_audit.json", "w", encoding="utf-8") as f:
+        json.dump({"turns": audit}, f, indent=2, default=str)
 
 
 def rag():
