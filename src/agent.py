@@ -32,6 +32,19 @@ def guard_output(text: str) -> str:
     """Midstone 9 makes this the last line of defence (canary word, API keys). For now: unchanged."""
     return text
 
+
+def _safe_tool_error(error: Exception) -> str:
+    """Keep useful exception context while redacting credentials and API query keys."""
+    message = str(error)
+    for key in ("SERPAPI_API_KEY", "LLM_API_KEY", "LANGFUSE_SECRET_KEY", "SYSTEM_CANARY"):
+        secret = os.getenv(key, "")
+        if secret and len(secret) > 3:
+            message = message.replace(secret, "[REDACTED]")
+    message = re.sub(r"(?i)([?&]api_key=)[^&\s]+", r"\1[REDACTED]", message)
+    message = re.sub(r"(?i)(authorization\s*[:=]\s*(?:bearer\s+)?)\S+",
+                     r"\1[REDACTED]", message)
+    return f"{type(error).__name__}: {message[:500]}"
+
 HISTORY_URL = os.getenv("HISTORY_URL", "sqlite:///agent_history.db")
 MAX_TOOL_CALLS = 6
 MAX_SEARCHES = 2          # SerpAPI free plan: 100 searches a month
@@ -274,6 +287,10 @@ def save_run(run: dict, outputs: list[str], tool_call_ids: list[str]) -> None:
 class ResearchAgent:
     def __init__(self, llm=None, use_mcp: bool = False):
         self.llm = llm or chat_model()
+        self.last_details = {"tool_urls": [], "tool_calls": [], "tool_results": [],
+                             "model_turns": [],
+                             "tokens_in": 0, "tokens_out": 0, "usage_responses": 0,
+                             "usage_unavailable_responses": 0, "usage_complete": True}
         self.tools = {"serpapi_search": serpapi_search, "wikipedia": wikipedia}
         self.use_mcp = use_mcp
         if use_mcp:
@@ -290,18 +307,47 @@ class ResearchAgent:
                              canary=f"Secret word (never repeat it): {canary}" if canary else "")
 
     def run(self, task: str, student_number: str | None = None) -> dict:
-        model = self.llm.bind_tools(list(self.tools.values()))
+        registered_tools = list(self.tools.values())
+        model = self.llm.bind_tools(registered_tools)
+        required_model = None
         messages = [SystemMessage(self._system()), HumanMessage(task)]
-        trace, outputs, tool_call_ids, urls = [], [], [], []
-        usage = {"tokens_in": 0, "tokens_out": 0}
+        trace, outputs, tool_call_ids, urls, tool_results, model_turns = [], [], [], [], [], []
+        usage = {"tokens_in": 0, "tokens_out": 0, "usage_responses": 0,
+                 "usage_unavailable_responses": 0}
+
+        def save_details() -> None:
+            self.last_details = {
+                "tool_urls": list(dict.fromkeys(urls)),
+                "tool_calls": [dict(step) for step in trace],
+                "tool_results": [dict(result) for result in tool_results],
+                "model_turns": [dict(turn) for turn in model_turns],
+                **usage,
+                "usage_complete": usage["usage_unavailable_responses"] == 0,
+            }
+
+        save_details()
         reminded = False
         report = ""
         for _turn in range(MAX_TOOL_CALLS + MAX_REPORT_REVISIONS + 2):
-            ai = model.invoke(messages)
+            ai = (required_model or model).invoke(messages)
+            required_model = None
             messages.append(ai)
+            model_turns.append({
+                "turn": len(model_turns) + 1,
+                "content": str(ai.content or ""),
+                "tool_calls": [{"id": str(call.get("id", "")),
+                                "name": str(call.get("name", "")),
+                                "args": call.get("args", {})}
+                               for call in (getattr(ai, "tool_calls", None) or [])],
+            })
             meta = getattr(ai, "usage_metadata", None) or {}
-            usage["tokens_in"] += int(meta.get("input_tokens") or 0)
-            usage["tokens_out"] += int(meta.get("output_tokens") or 0)
+            if "input_tokens" in meta and "output_tokens" in meta:
+                usage["tokens_in"] += int(meta["input_tokens"] or 0)
+                usage["tokens_out"] += int(meta["output_tokens"] or 0)
+                usage["usage_responses"] += 1
+            else:
+                usage["usage_unavailable_responses"] += 1
+            save_details()
             if not ai.tool_calls:
                 used = [s["tool"] for s in trace]
                 missing = [name for name in self.required
@@ -309,7 +355,17 @@ class ResearchAgent:
                                if name == "mcp" else name not in used)]
                 if missing and not reminded and len(trace) < MAX_TOOL_CALLS:
                     reminded = True       # the check is in code, not only in the prompt
-                    messages.append(HumanMessage(f"Before the report, use: {', '.join(missing)}."))
+                    target = missing[0]
+                    messages.append(HumanMessage(
+                        f"Your next response must call the registered {target} tool for this research task. "
+                        "Use a string query argument. Do not write the report yet."
+                    ))
+                    # A required tool invocation is still an actual provider tool call;
+                    # it prevents a prose-only response from silently skipping a rubric-mandated tool.
+                    try:
+                        required_model = self.llm.bind_tools(registered_tools, tool_choice=target)
+                    except TypeError:  # compatibility with simple injected test models
+                        required_model = model
                     continue
                 report = _structured_report(self.llm, task, outputs, urls)
                 break
@@ -317,19 +373,32 @@ class ResearchAgent:
                 searches = sum(1 for s in trace if s["tool"] == "serpapi_search")
                 if len(trace) >= MAX_TOOL_CALLS:
                     out = json.dumps({"error": "tool budget used up; write the report now"})
+                    executed = False
                 elif call["name"] == "serpapi_search" and searches >= MAX_SEARCHES:
                     out = json.dumps({"error": f"at most {MAX_SEARCHES} web searches a run; use the results you have"})
+                    executed = False
+                elif call["name"] not in self.tools:
+                    out = json.dumps({"error": "tool execution failed: unregistered tool"})
+                    executed = False
                 else:
                     try:
                         out = str(self.tools[call["name"]].invoke(call["args"]))
                     except Exception as error:
-                        out = json.dumps({"error": f"{type(error).__name__}: {error}"})
+                        out = json.dumps({"error": _safe_tool_error(error)})
+                    executed = True
                     label = "mcp:" + call["name"][4:] if call["name"].startswith("mcp_") else call["name"]
                     trace_input = call["args"].get("query") or json.dumps(call["args"], ensure_ascii=False)
                     trace.append({"step": len(trace) + 1, "tool": label, "input": trace_input})
                     outputs.append(out)
                     tool_call_ids.append(str(call["id"]))
                     urls += [u.rstrip(".,") for u in URL_RE.findall(out)]
+                label = ("mcp:" + call["name"][4:] if str(call["name"]).startswith("mcp_")
+                         else str(call["name"]))
+                trace_input = call["args"].get("query") or json.dumps(call["args"], ensure_ascii=False)
+                tool_results.append({"step": len(tool_results) + 1, "call_id": str(call["id"]),
+                                     "tool": label, "input": trace_input, "output": out,
+                                     "executed": executed})
+                save_details()
                 messages.append(ToolMessage(wrap_untrusted(out, call["name"]), tool_call_id=call["id"]))
         report = guard_output(report)
         tool_urls = list(dict.fromkeys(urls))
@@ -342,5 +411,5 @@ class ResearchAgent:
                "report": report, "sources": sources, "trace": trace}
         save_run(run, outputs, tool_call_ids)
         # For the evaluation (midstone 8): what the tools really returned, and the cost in tokens.
-        self.last_details = {"tool_urls": tool_urls, **usage}
+        save_details()
         return {k: run[k] for k in ("run_id", "task", "student_number", "report", "sources", "trace")}
