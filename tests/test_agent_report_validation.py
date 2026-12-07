@@ -1,6 +1,9 @@
 import json
 
-from src.agent import _cite_claim_sentences, _report_issues, _structured_report
+import pytest
+from langchain_core.messages import AIMessage
+
+from src.agent import ResearchAgent, _cite_claim_sentences, _report_issues, _structured_report
 
 
 SOURCE_ONE = "https://en.wikipedia.org/wiki/Vector_database"
@@ -67,3 +70,42 @@ def test_report_builder_uses_only_text_paired_with_actual_tool_urls():
     assert '"Vector indexes store dense representations for semantic search in collection number 1."' in report
     assert '"Approximate nearest neighbor methods trade search speed against recall for dataset number 1."' in report
     assert _report_issues(report, outputs) == []
+
+
+def test_agent_requests_an_actual_required_tool_call_after_prose_only_turn():
+    class BoundModel:
+        def __init__(self, parent, choice=None):
+            self.parent, self.choice = parent, choice
+
+        def invoke(self, _messages):
+            if self.choice == "serpapi_search":
+                return AIMessage(content="", tool_calls=[{
+                    "name": "serpapi_search", "args": {"query": "vector database"},
+                    "id": "forced-search", "type": "tool_call",
+                }])
+            return AIMessage(content="I can research that.")
+
+    class FakeLLM:
+        def __init__(self):
+            self.choices = []
+
+        def bind_tools(self, tools, tool_choice=None):
+            self.choices.append(tool_choice)
+            return BoundModel(self, tool_choice)
+
+    class FakeTool:
+        def invoke(self, _args):
+            return json.dumps({"link": SOURCE_ONE, "snippet": "A returned source."})
+
+    model = FakeLLM()
+    research = ResearchAgent(llm=model)
+    research.tools = {"serpapi_search": FakeTool(), "wikipedia": FakeTool()}
+
+    with pytest.raises(ValueError, match="fewer than two"):
+        research.run("Research vector databases")
+
+    assert model.choices == [None, "serpapi_search"]
+    assert [call["tool"] for call in research.last_details["tool_calls"]] == ["serpapi_search"]
+    assert research.last_details["tool_results"][0]["call_id"] == "forced-search"
+    assert research.last_details["tool_results"][0]["executed"] is True
+    assert len(research.last_details["model_turns"]) == 3
