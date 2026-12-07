@@ -81,6 +81,32 @@ def test_non_streaming_response(monkeypatch):
     assert completions.calls[0]["temperature"] == 0.0
 
 
+def test_provider_usage_is_accumulated_and_missing_usage_is_not_estimated(monkeypatch):
+    measured = response("measured")
+    measured.usage = NS(prompt_tokens=11, completion_tokens=4)
+    unmeasured = response("provider omitted usage")
+    client = configured(monkeypatch, FakeCompletions(measured, unmeasured))
+
+    first = client.chat([], stream=False)
+    second = client.chat([], stream=False)
+
+    assert (first.tokens_in, first.tokens_out, first.usage_available) == (11, 4, True)
+    assert (second.tokens_in, second.tokens_out, second.usage_available) == (0, 0, False)
+    assert client.usage == {"tokens_in": 11, "tokens_out": 4}
+    assert client.usage_unavailable_calls == 1
+
+
+def test_stream_usage_chunk_is_counted_once(monkeypatch):
+    final = NS(choices=[], usage=NS(prompt_tokens=7, completion_tokens=3))
+    client = configured(monkeypatch, FakeCompletions([chunk("answer"), final]))
+
+    reply = client.chat([], stream=True)
+
+    assert reply.content == "answer"
+    assert (reply.tokens_in, reply.tokens_out, reply.usage_available) == (7, 3, True)
+    assert client.usage == {"tokens_in": 7, "tokens_out": 3}
+
+
 def test_streaming_reconstruction_and_chunk_count(monkeypatch):
     completions = FakeCompletions([chunk("Hello"), chunk(None), chunk(" world"),
                                    NS(choices=[])])

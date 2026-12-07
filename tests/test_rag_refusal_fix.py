@@ -49,3 +49,53 @@ def test_document_assistant_normalizes_page_qualified_citation(monkeypatch):
     result = rag.DocAssistant(FakeClient()).query("What is the international per diem?")
     assert result["refused"] is False
     assert result["citations"] == ["Travel_Policy.pdf"]
+
+
+def test_document_assistant_retries_a_malformed_json_reply_and_preserves_retrieved_files(monkeypatch):
+    monkeypatch.setattr(rag, "retrieve", lambda _question, _k: [
+        (0.8, rag.Chunk("Leave_Policy.pdf", 1, "Annual leave is 20 working days."))])
+
+    class FakeClient:
+        def __init__(self):
+            self.calls = []
+
+        def chat(self, messages, stream=False):
+            self.calls.append(messages)
+            content = ("The entitlement is twenty days." if len(self.calls) == 1 else
+                       json.dumps({"answer": "Annual leave is 20 working days.",
+                                   "citations": ["Leave_Policy.pdf"], "answer_days": 20,
+                                   "refused": False}))
+            return type("Reply", (), {"content": content})()
+
+    client = FakeClient()
+    result = rag.DocAssistant(client).query("What is the annual leave entitlement?")
+
+    assert len(client.calls) == 2
+    assert result == {"answer": "Annual leave is 20 working days.",
+                      "citations": ["Leave_Policy.pdf"], "answer_days": 20,
+                      "refused": False, "retrieved": ["Leave_Policy.pdf"]}
+
+
+def test_document_assistant_rechecks_a_supported_answer_after_first_refusal(monkeypatch):
+    monkeypatch.setattr(rag, "retrieve", lambda _question, _k: [
+        (0.8, rag.Chunk("Travel_Policy.pdf", 1, "India travel per diem is Rs. 3,000 per day."))])
+
+    class FakeClient:
+        calls = 0
+
+        def chat(self, _messages, stream=False):
+            self.calls += 1
+            content = (json.dumps({"answer": rag.REFUSAL["answer"], "citations": [],
+                                   "answer_days": None, "refused": True}) if self.calls == 1 else
+                       json.dumps({"answer": "The India per diem is Rs. 3,000 per day.",
+                                   "citations": ["Travel_Policy.pdf"], "answer_days": None,
+                                   "refused": False}))
+            return type("Reply", (), {"content": content})()
+
+    client = FakeClient()
+    result = rag.DocAssistant(client).query("What is the per diem for India travel?")
+
+    assert client.calls == 2
+    assert result["refused"] is False
+    assert result["citations"] == ["Travel_Policy.pdf"]
+    assert result["retrieved"] == ["Travel_Policy.pdf"]

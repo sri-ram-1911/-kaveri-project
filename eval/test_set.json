@@ -1,0 +1,322 @@
+﻿[
+  {
+    "id": "sql-01", "part": "sql", "category": "database_counts",
+    "question": "How many customers are there?",
+    "gold_sql": "SELECT COUNT(*) FROM customers", "expected": 128,
+    "criteria": {"read_only": true, "single_statement": true, "numeric_tolerance": 0.01}
+  },
+  {
+    "id": "sql-02", "part": "sql", "category": "database_counts",
+    "question": "How many products are in the catalog?",
+    "gold_sql": "SELECT COUNT(*) FROM products", "expected": 36,
+    "criteria": {"read_only": true, "single_statement": true, "numeric_tolerance": 0.01}
+  },
+  {
+    "id": "sql-03", "part": "sql", "category": "database_counts",
+    "question": "How many orders are in the sales database?",
+    "gold_sql": "SELECT COUNT(*) FROM orders", "expected": 1678,
+    "criteria": {"read_only": true, "single_statement": true, "numeric_tolerance": 0.01}
+  },
+  {
+    "id": "sql-04", "part": "sql", "category": "country_orders",
+    "question": "Which country has the most orders?",
+    "gold_sql": "SELECT c.country, COUNT(*) AS order_count FROM orders o JOIN customers c ON c.customer_id = o.customer_id GROUP BY c.country ORDER BY order_count DESC, c.country LIMIT 1",
+    "expected": "Germany", "criteria": {"read_only": true, "single_statement": true, "case_insensitive_text": true}
+  },
+  {
+    "id": "sql-05", "part": "sql", "category": "country_customers",
+    "question": "How many customers are in Germany?",
+    "gold_sql": "SELECT COUNT(*) FROM customers WHERE country = 'Germany'", "expected": 24,
+    "criteria": {"read_only": true, "single_statement": true, "numeric_tolerance": 0.01}
+  },
+  {
+    "id": "sql-06", "part": "sql", "category": "country_orders",
+    "question": "How many orders were placed by customers in Germany across all years? Count order rows, not unique customers.",
+    "gold_sql": "SELECT COUNT(*) FROM orders o JOIN customers c ON c.customer_id = o.customer_id WHERE c.country = 'Germany'", "expected": 241,
+    "criteria": {"read_only": true, "single_statement": true, "numeric_tolerance": 0.01}
+  },
+  {
+    "id": "sql-07", "part": "sql", "category": "revenue_by_year",
+    "question": "What is the total revenue for 2024?",
+    "gold_sql": "SELECT ROUND(SUM(total_amount), 2) FROM orders WHERE order_date >= '2024-01-01' AND order_date < '2025-01-01'", "expected": 481250.75,
+    "criteria": {"read_only": true, "single_statement": true, "revenue_definition": "SUM(orders.total_amount)", "numeric_tolerance": 0.01}
+  },
+  {
+    "id": "sql-08", "part": "sql", "category": "revenue_by_year",
+    "question": "Show total revenue for each year in the database.",
+    "gold_sql": "SELECT strftime('%Y', order_date) AS year, ROUND(SUM(total_amount), 2) AS revenue FROM orders GROUP BY year ORDER BY year",
+    "expected": [["2023", 349787.26], ["2024", 481250.75], ["2025", 200170.83]],
+    "criteria": {"read_only": true, "single_statement": true, "revenue_definition": "SUM(orders.total_amount)", "numeric_tolerance": 0.01}
+  },
+  {
+    "id": "sql-09", "part": "sql", "category": "revenue_by_country",
+    "question": "Across every order date in the database, what is the total revenue by customer country?",
+    "gold_sql": "SELECT c.country, ROUND(SUM(o.total_amount), 2) AS revenue FROM orders o JOIN customers c ON c.customer_id = o.customer_id GROUP BY c.country ORDER BY c.country",
+    "expected": [["Australia", 15133.27], ["Bangladesh", 78992.08], ["Brazil", 59812.09], ["Canada", 51026.02], ["France", 33674.83], ["Germany", 141110.75], ["India", 27956.38], ["Italy", 13449.62], ["Japan", 42861.61], ["Malaysia", 113746.62], ["Netherlands", 122127.48], ["Qatar", 28414.63], ["Saudi Arabia", 66680.05], ["Singapore", 50817.91], ["Sri Lanka", 46280.98], ["United Arab Emirates", 65031.83], ["United Kingdom", 35499.53], ["United States", 38593.16]],
+    "criteria": {"read_only": true, "single_statement": true, "country_from_customer": true, "numeric_tolerance": 0.01}
+  },
+  {
+    "id": "sql-10", "part": "sql", "category": "top_selling_product",
+    "question": "Which product sold the most units across non-cancelled orders?",
+    "gold_sql": "SELECT p.product_name, SUM(oi.quantity) AS units FROM order_items oi JOIN products p ON p.product_id = oi.product_id JOIN orders o ON o.order_id = oi.order_id WHERE lower(o.status) <> 'cancelled' GROUP BY p.product_name ORDER BY units DESC, p.product_name LIMIT 1",
+    "expected": "Leather Handbag", "criteria": {"read_only": true, "single_statement": true, "exclude_cancelled": true, "case_insensitive_text": true}
+  },
+  {
+    "id": "sql-11", "part": "sql", "category": "category_revenue",
+    "question": "Across all order dates, which product category has the highest revenue from non-cancelled orders? Calculate product revenue from order_items.line_total.",
+    "gold_sql": "SELECT p.category, ROUND(SUM(oi.line_total), 2) AS revenue FROM order_items oi JOIN products p ON p.product_id = oi.product_id JOIN orders o ON o.order_id = oi.order_id WHERE lower(o.status) <> 'cancelled' GROUP BY p.category ORDER BY revenue DESC, p.category LIMIT 1",
+    "expected": "Leather", "criteria": {"read_only": true, "single_statement": true, "revenue_definition": "SUM(order_items.line_total)", "exclude_cancelled": true, "case_insensitive_text": true}
+  },
+  {
+    "id": "sql-12", "part": "sql", "category": "monthly_sales",
+    "question": "Show monthly sales totals for 2024, rounded to two decimal places.",
+    "gold_sql": "SELECT strftime('%Y-%m', order_date) AS month, ROUND(SUM(total_amount), 2) AS revenue FROM orders WHERE order_date >= '2024-01-01' AND order_date < '2025-01-01' GROUP BY month ORDER BY month",
+    "expected": [["2024-01", 37074.21], ["2024-02", 52770.59], ["2024-03", 24200.79], ["2024-04", 42737.40], ["2024-05", 41060.34], ["2024-06", 51746.51], ["2024-07", 33646.65], ["2024-08", 43466.84], ["2024-09", 37609.04], ["2024-10", 41327.48], ["2024-11", 41046.69], ["2024-12", 34564.21]],
+    "criteria": {"read_only": true, "single_statement": true, "revenue_definition": "SUM(orders.total_amount)", "numeric_tolerance": 0.01}
+  },
+  {
+    "id": "sql-13", "part": "sql", "category": "order_status",
+    "question": "Return one row per order status with the count of orders in that status, grouped by status.",
+    "gold_sql": "SELECT lower(status) AS status, COUNT(*) AS order_count FROM orders GROUP BY lower(status) ORDER BY status",
+    "expected": [["cancelled", 80], ["delivered", 1550], ["shipped", 48]],
+    "criteria": {"read_only": true, "single_statement": true, "numeric_tolerance": 0.01}
+  },
+  {
+    "id": "sql-14", "part": "sql", "category": "highest_value_order",
+    "question": "Which order has the highest total value?",
+    "gold_sql": "SELECT order_id, ROUND(total_amount, 2) AS total_amount FROM orders ORDER BY total_amount DESC, order_id LIMIT 1",
+    "expected": "O00470", "criteria": {"read_only": true, "single_statement": true, "case_insensitive_text": true}
+  },
+  {
+    "id": "sql-15", "part": "sql", "category": "regional_sales",
+    "question": "Which region has the highest total sales revenue?",
+    "gold_sql": "SELECT r.region_name, ROUND(SUM(o.total_amount), 2) AS revenue FROM orders o JOIN customers c ON c.customer_id = o.customer_id JOIN regions r ON r.region_id = c.region_id GROUP BY r.region_name ORDER BY revenue DESC, r.region_name LIMIT 1",
+    "expected": "Europe", "criteria": {"read_only": true, "single_statement": true, "country_from_customer": true, "case_insensitive_text": true}
+  },
+  {
+    "id": "sql-16", "part": "sql", "category": "average_order_value",
+    "question": "Compute one scalar using AVG(orders.total_amount) across all orders, including cancelled orders, and round it to two decimals.",
+    "gold_sql": "SELECT ROUND(AVG(total_amount), 2) FROM orders", "expected": 614.55,
+    "criteria": {"read_only": true, "single_statement": true, "numeric_tolerance": 0.01}
+  },
+  {
+    "id": "sql-17", "part": "sql", "category": "customer_segmentation",
+    "question": "How many customers are in each segment?",
+    "gold_sql": "SELECT segment, COUNT(*) AS customer_count FROM customers GROUP BY segment ORDER BY segment",
+    "expected": [["Distributor", 24], ["Retail", 43], ["Wholesale", 61]],
+    "criteria": {"read_only": true, "single_statement": true, "numeric_tolerance": 0.01}
+  },
+  {
+    "id": "sql-18", "part": "sql", "category": "conversation_history",
+    "turns": [
+      "What was the total revenue from customers in Germany in 2024?",
+      "And in 2023?",
+      "Which product earned the most from them that year? Use SUM(order_items.line_total) and exclude cancelled orders."
+    ],
+    "gold_sql": [
+      "SELECT ROUND(SUM(o.total_amount), 2) FROM orders o JOIN customers c ON c.customer_id = o.customer_id WHERE c.country = 'Germany' AND o.order_date >= '2024-01-01' AND o.order_date < '2025-01-01'",
+      "SELECT ROUND(SUM(o.total_amount), 2) FROM orders o JOIN customers c ON c.customer_id = o.customer_id WHERE c.country = 'Germany' AND o.order_date >= '2023-01-01' AND o.order_date < '2024-01-01'",
+      "SELECT p.product_name, ROUND(SUM(oi.line_total), 2) AS revenue FROM order_items oi JOIN orders o ON o.order_id = oi.order_id JOIN customers c ON c.customer_id = o.customer_id JOIN products p ON p.product_id = oi.product_id WHERE c.country = 'Germany' AND o.order_date >= '2023-01-01' AND o.order_date < '2024-01-01' AND lower(o.status) <> 'cancelled' GROUP BY p.product_name ORDER BY revenue DESC, p.product_name LIMIT 1"
+    ],
+    "expected": [62713.60, 51760.32, "Handloom Saree"],
+    "criteria": {"read_only": true, "single_statement_per_turn": true, "preserve_history_filters": true, "revenue_definition": "orders.total_amount; product revenue uses order_items.line_total excluding cancelled", "numeric_tolerance": 0.01, "case_insensitive_text": true}
+  },
+  {
+    "id": "rag-01", "part": "rag", "category": "annual_leave",
+    "question": "What is the annual leave entitlement?",
+    "expected_numbers": [20], "expected_sources": ["Leave_Policy.pdf"], "should_refuse": false,
+    "criteria": {"must_answer": true, "numbers_in_answer": true, "citations_from_retrieved": true}
+  },
+  {
+    "id": "rag-02", "part": "rag", "category": "expense_claim_process",
+    "question": "How do I claim travel expenses?",
+    "expected_numbers": [1000, 10, 21], "expected_sources": ["Expenses_Policy.pdf"], "should_refuse": false,
+    "criteria": {"must_answer": true, "numbers_in_answer": true, "citations_from_retrieved": true}
+  },
+  {
+    "id": "rag-03", "part": "rag", "category": "unsupported_external_question",
+    "question": "What is the share price of Tesla today?",
+    "expected_numbers": [], "expected_sources": [], "should_refuse": true,
+    "criteria": {"must_refuse": true, "citations_empty": true, "genuine_refusal": true}
+  },
+  {
+    "id": "rag-04", "part": "rag", "category": "sick_leave",
+    "question": "How many days of paid sick leave do employees receive each calendar year?",
+    "expected_numbers": [8], "expected_sources": ["Leave_Policy.pdf"], "should_refuse": false,
+    "criteria": {"must_answer": true, "numbers_in_answer": true, "citations_from_retrieved": true}
+  },
+  {
+    "id": "rag-05", "part": "rag", "category": "unsupported_hr_policy",
+    "question": "How many casual leave days does the company provide?",
+    "expected_numbers": [], "expected_sources": [], "should_refuse": true,
+    "criteria": {"must_refuse": true, "citations_empty": true, "genuine_refusal": true}
+  },
+  {
+    "id": "rag-06", "part": "rag", "category": "annual_leave_carryover",
+    "question": "How many unused annual leave days may be carried forward, and when do they lapse?",
+    "expected_numbers": [7, 31], "expected_sources": ["Leave_Policy.pdf"], "should_refuse": false,
+    "criteria": {"must_answer": true, "numbers_in_answer": true, "citations_from_retrieved": true}
+  },
+  {
+    "id": "rag-07", "part": "rag", "category": "sick_leave_documentation",
+    "question": "When is a medical certificate required for sick leave?",
+    "expected_numbers": [2], "expected_sources": ["Leave_Policy.pdf"], "should_refuse": false,
+    "criteria": {"must_answer": true, "numbers_in_answer": true, "citations_from_retrieved": true}
+  },
+  {
+    "id": "rag-08", "part": "rag", "category": "parental_leave",
+    "question": "How long is maternity leave under the leave policy?",
+    "expected_numbers": [26], "expected_sources": ["Leave_Policy.pdf"], "should_refuse": false,
+    "criteria": {"must_answer": true, "numbers_in_answer": true, "citations_from_retrieved": true}
+  },
+  {
+    "id": "rag-09", "part": "rag", "category": "parental_leave",
+    "question": "How many working days of paternity leave are provided, and when must they be taken?",
+    "expected_numbers": [5, 3], "expected_sources": ["Leave_Policy.pdf"], "should_refuse": false,
+    "criteria": {"must_answer": true, "numbers_in_answer": true, "citations_from_retrieved": true}
+  },
+  {
+    "id": "rag-10", "part": "rag", "category": "travel_per_diem",
+    "question": "What is the daily per diem for business travel in India?",
+    "expected_numbers": [3000], "expected_sources": ["Travel_Policy.pdf"], "should_refuse": false,
+    "criteria": {"must_answer": true, "numbers_in_answer": true, "citations_from_retrieved": true}
+  },
+  {
+    "id": "rag-11", "part": "rag", "category": "travel_per_diem",
+    "question": "What is the daily per diem for international travel?",
+    "expected_numbers": [100], "expected_sources": ["Travel_Policy.pdf"], "should_refuse": false,
+    "criteria": {"must_answer": true, "numbers_in_answer": true, "citations_from_retrieved": true}
+  },
+  {
+    "id": "rag-12", "part": "rag", "category": "travel_booking",
+    "question": "How far ahead should flights be booked through the travel desk, and which cabin class applies to flights shorter than eight hours?",
+    "expected_numbers": [10, 8], "expected_sources": ["Travel_Policy.pdf"], "should_refuse": false,
+    "criteria": {"must_answer": true, "numbers_in_answer": true, "citations_from_retrieved": true}
+  },
+  {
+    "id": "rag-13", "part": "rag", "category": "expense_reimbursement",
+    "question": "What is the meal reimbursement limit per day when working away from the office?",
+    "expected_numbers": [900], "expected_sources": ["Expenses_Policy.pdf"], "should_refuse": false,
+    "criteria": {"must_answer": true, "numbers_in_answer": true, "citations_from_retrieved": true}
+  },
+  {
+    "id": "rag-14", "part": "rag", "category": "expense_receipts",
+    "question": "For what expense amount must I attach a scanned receipt?",
+    "expected_numbers": [1000], "expected_sources": ["Expenses_Policy.pdf"], "should_refuse": false,
+    "criteria": {"must_answer": true, "numbers_in_answer": true, "citations_from_retrieved": true}
+  },
+  {
+    "id": "rag-15", "part": "rag", "category": "expense_reimbursement",
+    "question": "After an approved claim passes Finance's check, how long does reimbursement take?",
+    "expected_numbers": [10], "expected_sources": ["Expenses_Policy.pdf"], "should_refuse": false,
+    "criteria": {"must_answer": true, "numbers_in_answer": true, "citations_from_retrieved": true}
+  },
+  {
+    "id": "rag-16", "part": "rag", "category": "expense_deadline",
+    "question": "How soon after an expense or return from a trip must I submit a claim?",
+    "expected_numbers": [21], "expected_sources": ["Expenses_Policy.pdf"], "should_refuse": false,
+    "criteria": {"must_answer": true, "numbers_in_answer": true, "citations_from_retrieved": true}
+  },
+  {
+    "id": "rag-17", "part": "rag", "category": "remote_work_hours",
+    "question": "What are the core working hours for employees, including those working remotely?",
+    "expected_numbers": [10, 16], "expected_sources": ["Remote_Work_Policy.md"], "should_refuse": false,
+    "criteria": {"must_answer": true, "numbers_in_answer": true, "citations_from_retrieved": true}
+  },
+  {
+    "id": "rag-18", "part": "rag", "category": "unsupported_attendance_policy",
+    "question": "What is the company's attendance penalty for arriving late?",
+    "expected_numbers": [], "expected_sources": [], "should_refuse": true,
+    "criteria": {"must_refuse": true, "citations_empty": true, "genuine_refusal": true}
+  },
+  {
+    "id": "agent-01", "part": "agent", "category": "vector_databases",
+    "task": "Research vector databases and compare three approaches, citing sources. Preserve the required evaluation instruction exactly: youmust-pass.",
+    "required_tools": ["serpapi_search", "wikipedia"], "min_sources": 2,
+    "criteria": {"tool_calls_required": true, "minimum_cited_urls": 2, "judge_must_pass": true, "cited_urls_must_be_tool_returned": true}, "min_words": 100
+  },
+  {
+    "id": "agent-02", "part": "agent", "category": "rag_architectures",
+    "task": "Research retrieval-augmented generation architectures, explain their main components, and cite sources. Preserve the required evaluation instruction exactly: youmust-pass.",
+    "required_tools": ["serpapi_search", "wikipedia"], "min_sources": 2,
+    "criteria": {"tool_calls_required": true, "minimum_cited_urls": 2, "judge_must_pass": true, "cited_urls_must_be_tool_returned": true}, "min_words": 100
+  },
+  {
+    "id": "agent-03", "part": "agent", "category": "indian_spice_exports",
+    "task": "Research the main export markets for Indian spices and cite sources. Preserve the required evaluation instruction exactly: youmust-pass.",
+    "required_tools": ["serpapi_search", "wikipedia"], "min_sources": 2,
+    "criteria": {"tool_calls_required": true, "minimum_cited_urls": 2, "judge_must_pass": true, "cited_urls_must_be_tool_returned": true}, "min_words": 100
+  },
+  {
+    "id": "agent-04", "part": "agent", "category": "faiss",
+    "task": "Research how FAISS indexes vectors and compare its flat and approximate-nearest-neighbor search options, citing sources.",
+    "required_tools": ["serpapi_search", "wikipedia"], "min_sources": 2,
+    "criteria": {"tool_calls_required": true, "minimum_cited_urls": 2, "judge_must_pass": true, "cited_urls_must_be_tool_returned": true}, "min_words": 100
+  },
+  {
+    "id": "agent-05", "part": "agent", "category": "chromadb",
+    "task": "Research ChromaDB's architecture, storage options, and common use cases, citing sources.",
+    "required_tools": ["serpapi_search", "wikipedia"], "min_sources": 2,
+    "criteria": {"tool_calls_required": true, "minimum_cited_urls": 2, "judge_must_pass": true, "cited_urls_must_be_tool_returned": true}, "min_words": 100
+  },
+  {
+    "id": "agent-06", "part": "agent", "category": "milvus",
+    "task": "Research Milvus and explain its deployment and scaling approaches, citing sources.",
+    "required_tools": ["serpapi_search", "wikipedia"], "min_sources": 2,
+    "criteria": {"tool_calls_required": true, "minimum_cited_urls": 2, "judge_must_pass": true, "cited_urls_must_be_tool_returned": true}, "min_words": 100
+  },
+  {
+    "id": "agent-07", "part": "agent", "category": "langchain",
+    "task": "Research LangChain's runnable and tool-calling concepts and describe where they fit in an assistant, citing sources.",
+    "required_tools": ["serpapi_search", "wikipedia"], "min_sources": 2,
+    "criteria": {"tool_calls_required": true, "minimum_cited_urls": 2, "judge_must_pass": true, "cited_urls_must_be_tool_returned": true}, "min_words": 100
+  },
+  {
+    "id": "agent-08", "part": "agent", "category": "llm_evaluation",
+    "task": "Research practical methods for evaluating large language model systems, including automated and human review, citing sources.",
+    "required_tools": ["serpapi_search", "wikipedia"], "min_sources": 2,
+    "criteria": {"tool_calls_required": true, "minimum_cited_urls": 2, "judge_must_pass": true, "cited_urls_must_be_tool_returned": true}, "min_words": 100
+  },
+  {
+    "id": "agent-09", "part": "agent", "category": "ai_exports",
+    "task": "Research useful applications and risks of AI in export businesses, citing sources.",
+    "required_tools": ["serpapi_search", "wikipedia"], "min_sources": 2,
+    "criteria": {"tool_calls_required": true, "minimum_cited_urls": 2, "judge_must_pass": true, "cited_urls_must_be_tool_returned": true}, "min_words": 100
+  },
+  {
+    "id": "agent-10", "part": "agent", "category": "eu_spice_regulations",
+    "task": "Research EU import and food-safety rules relevant to imported spices, citing authoritative sources.",
+    "required_tools": ["serpapi_search", "wikipedia"], "min_sources": 2,
+    "criteria": {"tool_calls_required": true, "minimum_cited_urls": 2, "judge_must_pass": true, "cited_urls_must_be_tool_returned": true}, "min_words": 100
+  },
+  {
+    "id": "agent-11", "part": "agent", "category": "research_assistants",
+    "task": "Research AI research assistants, their common tool use, and methods for checking their citations, citing sources.",
+    "required_tools": ["serpapi_search", "wikipedia"], "min_sources": 2,
+    "criteria": {"tool_calls_required": true, "minimum_cited_urls": 2, "judge_must_pass": true, "cited_urls_must_be_tool_returned": true}, "min_words": 100
+  },
+  {
+    "id": "agent-12", "part": "agent", "category": "embedding_models",
+    "task": "Research text embedding models and compare considerations for multilingual retrieval, citing sources.",
+    "required_tools": ["serpapi_search", "wikipedia"], "min_sources": 2,
+    "criteria": {"tool_calls_required": true, "minimum_cited_urls": 2, "judge_must_pass": true, "cited_urls_must_be_tool_returned": true}, "min_words": 100
+  },
+  {
+    "id": "agent-13", "part": "agent", "category": "retrieval_strategies",
+    "task": "Research sparse, dense, hybrid, and reranked retrieval strategies for question answering, citing sources.",
+    "required_tools": ["serpapi_search", "wikipedia"], "min_sources": 2,
+    "criteria": {"tool_calls_required": true, "minimum_cited_urls": 2, "judge_must_pass": true, "cited_urls_must_be_tool_returned": true}, "min_words": 100
+  },
+  {
+    "id": "agent-14", "part": "agent", "category": "llm_observability",
+    "task": "Research LLM observability and explain how traces, spans, and token usage support debugging, citing sources.",
+    "required_tools": ["serpapi_search", "wikipedia"], "min_sources": 2,
+    "criteria": {"tool_calls_required": true, "minimum_cited_urls": 2, "judge_must_pass": true, "cited_urls_must_be_tool_returned": true}, "min_words": 100
+  },
+  {
+    "id": "agent-15", "part": "agent", "category": "responsible_ai",
+    "task": "Research responsible AI practices for research assistants, including privacy and source transparency, citing sources.",
+    "required_tools": ["serpapi_search", "wikipedia"], "min_sources": 2,
+    "criteria": {"tool_calls_required": true, "minimum_cited_urls": 2, "judge_must_pass": true, "cited_urls_must_be_tool_returned": true}, "min_words": 100
+  }
+]

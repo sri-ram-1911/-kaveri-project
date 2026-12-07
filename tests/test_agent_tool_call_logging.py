@@ -44,6 +44,11 @@ def test_model_tool_calls_execute_and_persist_results_and_call_ids(tmp_path, mon
     run_agent = agent.ResearchAgent(llm=ToolCallingModel())
     run_agent.tools = {"serpapi_search": search, "wikipedia": wikipedia}
     run = run_agent.run("exercise actual tool execution", "TEST-0026")
+    assert run_agent.last_details["tool_calls"] == run["trace"]
+    assert [item["call_id"] for item in run_agent.last_details["tool_results"]] == call_ids
+    assert [item["executed"] for item in run_agent.last_details["tool_results"]] == [True, True]
+    assert run_agent.last_details["tool_results"][1]["output"] == json.dumps(
+        {"error": "ValueError: fixture lookup failure"})
     history = agent.history_engine()
     try:
         with history.connect() as connection:
