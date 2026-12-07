@@ -329,6 +329,21 @@ def _repair_product_revenue_aggregate(question: str, sql: str) -> tuple[str, dic
     return repaired, {"rule": "product_revenue_uses_line_total", "replacements": count}
 
 
+def _repair_order_row_count(question: str, sql: str) -> tuple[str, dict | None]:
+    """Count order rows when the question explicitly distinguishes them from customers."""
+    asks_order_rows = bool(
+        re.search(r"\bhow many\s+orders?\b", question, re.I)
+        or re.search(r"\bcount\s+(?:the\s+)?order\s+rows?\b", question, re.I)
+    )
+    if not asks_order_rows or not re.search(r"\bFROM\s+orders\b", sql, re.I):
+        return sql, None
+    pattern = re.compile(r"\bCOUNT\s*\(\s*DISTINCT\s+(?:[A-Za-z_]\w*\s*\.\s*)?customer_id\s*\)", re.I)
+    repaired, count = pattern.subn("COUNT(*)", sql)
+    if not count:
+        return sql, None
+    return repaired, {"rule": "count_order_rows_not_unique_customers", "replacements": count}
+
+
 def schema_for(tables: list[str]) -> str:
     insp = inspect(engine)
     return "\n".join(f"{t}({', '.join(c['name'] + ' ' + str(c['type']) for c in insp.get_columns(t))})"
@@ -394,6 +409,9 @@ class SqlChain:
                              for m in reversed(self.history.messages)
                              if isinstance(m, AIMessage) and m.content), "")
         for attempt in range(4):
+            sql, repair = _repair_order_row_count(question, sql)
+            if repair:
+                self.last_repairs.append(repair)
             sql, repair = _repair_product_revenue_aggregate(question, sql)
             if repair:
                 self.last_repairs.append(repair)

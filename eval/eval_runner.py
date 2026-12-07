@@ -720,6 +720,11 @@ def results_table(results: dict) -> str:
             f"{show(row['avg_latency_ms'])} | {show(row['p95_latency_ms'])} | "
             f"{show(row['total_cost_usd'])} |"
         )
+    case_rows = sorted(results.get("cases", []), key=lambda row: (row.get("part", ""), row.get("id", "")))
+    if case_rows:
+        lines.extend(["", "Case trace IDs:", "", "| case_id | part | trace_id |", "|---|---|---|"])
+        lines.extend(f"| {row.get('id', '')} | {row.get('part', '')} | {row.get('trace_id') or '-'} |"
+                     for row in case_rows)
     return "\n".join(lines)
 
 

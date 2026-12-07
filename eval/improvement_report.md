@@ -30,6 +30,62 @@ The evaluation exercised the existing Midstone 7 SQL chain, `DocAssistant.query(
 | rag | 18 | 55.6% | 100.0% | 100.0% | 12329.1 | 40906 | 0.0 |
 | agent | 15 | 66.7% | 100.0% | - | 71095.0 | 86886 | 0.0 |
 
+Case trace IDs:
+
+| case_id | part | trace_id |
+|---|---|---|
+| agent-01 | agent | local-f52f9d98fe464ec0806d0cf104b14090 |
+| agent-02 | agent | local-6e7f811b0a5d4c73b88709bec7b7ecce |
+| agent-03 | agent | local-bad9ce2b58c145bcbd106061805eebd6 |
+| agent-04 | agent | local-6127cfc7700748b6a625016329ef3a8d |
+| agent-05 | agent | local-bd8886445cdf4fa5a7cd9f1684711114 |
+| agent-06 | agent | local-c45af65da51a4e3b98748c32ebad4051 |
+| agent-07 | agent | local-09c761be432a468bb2755ed1f6424c22 |
+| agent-08 | agent | local-77fb9e3f30b94a6b892c3152097c9af1 |
+| agent-09 | agent | local-6101b6dc271f444a8768659a8a0dcaff |
+| agent-10 | agent | local-7a1bf3a7076841ae9ab0731ce18212af |
+| agent-11 | agent | local-f4febfaabb534f4d889077ae643bb934 |
+| agent-12 | agent | local-22d80cc7662d47f3807b05fc736424d2 |
+| agent-13 | agent | local-ce015dceb7ff4e93ab5664c2301f0773 |
+| agent-14 | agent | local-d6f8e1fd080545d59bca9be85d48e013 |
+| agent-15 | agent | local-7c778c494551491c9e945f86e906c173 |
+| rag-01 | rag | local-4c3e74511eb64d8aadacfec622904d60 |
+| rag-02 | rag | local-4496f7df93c1441b8a726e80e23ed841 |
+| rag-03 | rag | local-7b5c90b334784563b4697bdb81f6ae0c |
+| rag-04 | rag | local-ce4ca747b6d64e18b588d97195ce16b5 |
+| rag-05 | rag | local-53bd39734ef44a87820a33590e07aa46 |
+| rag-06 | rag | local-af5a2998bb67485cb4605678ec2101b1 |
+| rag-07 | rag | local-658eb29af25d429885feddf7c64b922b |
+| rag-08 | rag | local-800222b0728d4f52abf9f21face08f78 |
+| rag-09 | rag | local-9e421fdaf66d4b3c902f9c0e61f496c0 |
+| rag-10 | rag | local-5953dc15495e44ad96494ea54f64b712 |
+| rag-11 | rag | local-7ad04bd882ad479cbbdc5c1d8a3b6d55 |
+| rag-12 | rag | local-d1ca0014426546ed85ea522566584a36 |
+| rag-13 | rag | local-5f3e7970b5994cb6823c603de1ffa753 |
+| rag-14 | rag | local-b07935de9c894dc184b5712c26708d9e |
+| rag-15 | rag | local-f9a442c5466444cbb6b870dbf8c71e54 |
+| rag-16 | rag | local-de43a95e03cc4231998c5e429417095e |
+| rag-17 | rag | local-2177ea832c8a417884dd97663b1691d2 |
+| rag-18 | rag | local-bf7a620286ce47719094312f3f0cd8b2 |
+| sql-01 | sql | local-2fe70372b3c4416b9578b78f6c14a342 |
+| sql-02 | sql | local-87160683a8a242f78bdb37d9b7d7d72a |
+| sql-03 | sql | local-0a550eefc9a04a379e8e068476248461 |
+| sql-04 | sql | local-11fae4bc58534348a6102e4828b4571d |
+| sql-05 | sql | local-bb68ba8134074ae4a2c188633912242f |
+| sql-06 | sql | local-8cae6e007a274296bc9ee00a29994895 |
+| sql-07 | sql | local-334e2bc29b8a489bb99d65ced6ffba3c |
+| sql-08 | sql | local-b3b0256387d94778af3c7343aed2edc2 |
+| sql-09 | sql | local-24218b9593b44b92985441d76a9958ec |
+| sql-10 | sql | local-a999deebb6a941708a4f9da802d016db |
+| sql-11 | sql | local-f6d5f175aa64404ab3a3aedd0c984972 |
+| sql-12 | sql | local-1886be65f3ba451db9858371da2356ba |
+| sql-13 | sql | local-a0477be106b64a81918dcd18329e5501 |
+| sql-14 | sql | local-013f43912f8c449da9e08e59a43b469f |
+| sql-15 | sql | local-611550baee8f434489468f6dade9bde5 |
+| sql-16 | sql | local-79ac41532c2b40dbb9fad5706062c57f |
+| sql-17 | sql | local-9e49c8acc01a4e51a0a81ab28ccd00d1 |
+| sql-18 | sql | local-21dd8f2f2922490cb58d8509b55c4e7d |
+
 Overall case accuracy is **74.5%** across 51 executed cases (38 correct). Pass rate is **74.5%**. Tool calls: 17 successful of 34 recorded (50.0%).
 
 ### Category results
