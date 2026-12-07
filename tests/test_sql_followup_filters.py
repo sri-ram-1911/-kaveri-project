@@ -161,3 +161,28 @@ def test_product_revenue_query_must_use_line_total_and_exclude_cancelled():
         _validate_product_revenue(question, "SELECT SUM(o.total_amount) FROM orders o")
     with pytest.raises(ValueError, match="cancelled"):
         _validate_product_revenue(question, "SELECT SUM(oi.line_total) FROM order_items oi")
+
+
+def test_schema_index_keeps_customer_bridge_ahead_of_irrelevant_semantic_matches(monkeypatch):
+    import numpy as np
+    from src import schema_index
+
+    class SemanticCollection:
+        def count(self):
+            return 4
+
+        def query(self, **_kwargs):
+            return {"ids": [["order_items", "regions", "orders", "products"]],
+                    "distances": [[0.1, 0.2, 0.3, 0.4]]}
+
+    monkeypatch.setattr(schema_index, "collection", lambda: SemanticCollection())
+    monkeypatch.setattr(schema_index, "embed", lambda _texts: np.asarray([[0.0]]))
+    monkeypatch.setattr(schema_index, "table_descriptions", lambda: {
+        "customers": "customers", "orders": "orders", "regions": "regions",
+        "products": "products", "order_items": "order_items",
+    })
+
+    assert schema_index.tables_for("What was revenue from Germany in 2024?")[:2] == ["orders", "customers"]
+    assert schema_index.tables_for("Which product earned the most from Germany that year?") == [
+        "order_items", "orders", "products", "customers"
+    ]
