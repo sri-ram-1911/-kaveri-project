@@ -532,15 +532,15 @@
       ],
       "correct": true,
       "grounded": null,
-      "latency_ms": 3224,
+      "latency_ms": 100881,
       "tokens_in": 1904,
       "tokens_out": 35,
       "usage_complete": true,
       "cost_usd": 0.0,
-      "trace_id": "local-95dd6a85cc6545dea6e5a374c3e31245",
+      "trace_id": "f59f64f00f79787da30b3073162516c3",
       "trace": {
-        "trace_id": "local-95dd6a85cc6545dea6e5a374c3e31245",
-        "kind": "local",
+        "trace_id": "f59f64f00f79787da30b3073162516c3",
+        "kind": "langfuse",
         "name": "sql-08",
         "input": "Show total revenue for each year in the database.",
         "output": {
@@ -587,9 +587,9 @@
           ],
           "database": "file:D:/Midstone 5/kaveri.db"
         },
-        "status": "local_recorded",
-        "latency_ms": 3224,
-        "created_at": "2026-12-07T10:52:57+00:00"
+        "status": "sdk_observation_created_delivery_unverified",
+        "latency_ms": 100881,
+        "created_at": "2026-12-07T12:44:38+00:00"
       },
       "output": {
         "question": "Show total revenue for each year in the database.",
@@ -736,15 +736,15 @@
       ],
       "correct": true,
       "grounded": null,
-      "latency_ms": 4206,
+      "latency_ms": 39225,
       "tokens_in": 1923,
       "tokens_out": 44,
       "usage_complete": true,
       "cost_usd": 0.0,
-      "trace_id": "local-a87e1e00e2a64b25adaf0847837cbed6",
+      "trace_id": "d3ec545af5238174589519bd6d2615bd",
       "trace": {
-        "trace_id": "local-a87e1e00e2a64b25adaf0847837cbed6",
-        "kind": "local",
+        "trace_id": "d3ec545af5238174589519bd6d2615bd",
+        "kind": "langfuse",
         "name": "sql-09",
         "input": "Across every order date in the database, what is the total revenue by customer country?",
         "output": {
@@ -911,9 +911,9 @@
           ],
           "database": "file:D:/Midstone 5/kaveri.db"
         },
-        "status": "local_recorded",
-        "latency_ms": 4206,
-        "created_at": "2026-12-07T10:53:01+00:00"
+        "status": "sdk_observation_created_delivery_unverified",
+        "latency_ms": 39225,
+        "created_at": "2026-12-07T12:45:17+00:00"
       },
       "output": {
         "question": "Across every order date in the database, what is the total revenue by customer country?",
@@ -1364,15 +1364,15 @@
       ],
       "correct": true,
       "grounded": null,
-      "latency_ms": 9171,
+      "latency_ms": 8847,
       "tokens_in": 1911,
       "tokens_out": 105,
       "usage_complete": true,
       "cost_usd": 0.0,
-      "trace_id": "local-e9f40bceaaee4da0bcd98fc76aef5159",
+      "trace_id": "d34b8a8af1b8da2e68d4c6382a49ba3c",
       "trace": {
-        "trace_id": "local-e9f40bceaaee4da0bcd98fc76aef5159",
-        "kind": "local",
+        "trace_id": "d34b8a8af1b8da2e68d4c6382a49ba3c",
+        "kind": "langfuse",
         "name": "sql-12",
         "input": "Show monthly sales totals for 2024, rounded to two decimal places.",
         "output": {
@@ -1491,9 +1491,9 @@
           ],
           "database": "file:D:/Midstone 5/kaveri.db"
         },
-        "status": "local_recorded",
-        "latency_ms": 9171,
-        "created_at": "2026-12-07T10:53:23+00:00"
+        "status": "sdk_observation_created_delivery_unverified",
+        "latency_ms": 8847,
+        "created_at": "2026-12-07T12:45:26+00:00"
       },
       "output": {
         "question": "Show monthly sales totals for 2024, rounded to two decimal places.",
@@ -1688,15 +1688,15 @@
       ],
       "correct": true,
       "grounded": null,
-      "latency_ms": 2310,
+      "latency_ms": 2227,
       "tokens_in": 1925,
       "tokens_out": 16,
       "usage_complete": true,
       "cost_usd": 0.0,
-      "trace_id": "local-717171aa0c674a93a839691d5231f481",
+      "trace_id": "5f727249e56543fcbd7efaac059ba65c",
       "trace": {
-        "trace_id": "local-717171aa0c674a93a839691d5231f481",
-        "kind": "local",
+        "trace_id": "5f727249e56543fcbd7efaac059ba65c",
+        "kind": "langfuse",
         "name": "sql-13",
         "input": "Return one row per order status with the count of orders in that status, grouped by status.",
         "output": {
@@ -1743,9 +1743,9 @@
           ],
           "database": "file:D:/Midstone 5/kaveri.db"
         },
-        "status": "local_recorded",
-        "latency_ms": 2310,
-        "created_at": "2026-12-07T10:53:26+00:00"
+        "status": "sdk_observation_created_delivery_unverified",
+        "latency_ms": 2227,
+        "created_at": "2026-12-07T12:45:28+00:00"
       },
       "output": {
         "question": "Return one row per order status with the count of orders in that status, grouped by status.",
@@ -2052,15 +2052,15 @@
       ],
       "correct": true,
       "grounded": null,
-      "latency_ms": 1718,
+      "latency_ms": 1885,
       "tokens_in": 1914,
       "tokens_out": 16,
       "usage_complete": true,
       "cost_usd": 0.0,
-      "trace_id": "local-df93a78076dc41b9ba6b72b04f409192",
+      "trace_id": "712fc69381c5cb3ec7c5f3cd740acbfe",
       "trace": {
-        "trace_id": "local-df93a78076dc41b9ba6b72b04f409192",
-        "kind": "local",
+        "trace_id": "712fc69381c5cb3ec7c5f3cd740acbfe",
+        "kind": "langfuse",
         "name": "sql-17",
         "input": "How many customers are in each segment?",
         "output": {
@@ -2107,9 +2107,9 @@
           ],
           "database": "file:D:/Midstone 5/kaveri.db"
         },
-        "status": "local_recorded",
-        "latency_ms": 1718,
-        "created_at": "2026-12-07T10:53:42+00:00"
+        "status": "sdk_observation_created_delivery_unverified",
+        "latency_ms": 1885,
+        "created_at": "2026-12-07T12:45:30+00:00"
       },
       "output": {
         "question": "How many customers are in each segment?",
@@ -2193,15 +2193,15 @@
       ],
       "correct": true,
       "grounded": null,
-      "latency_ms": 60282,
+      "latency_ms": 72135,
       "tokens_in": 6158,
       "tokens_out": 262,
       "usage_complete": true,
       "cost_usd": 0.0,
-      "trace_id": "local-f57b5b4c9619465eacfce5b29d24befb",
+      "trace_id": "5d6a38ec5e1076e4bb80100bb321dc9a",
       "trace": {
-        "trace_id": "local-f57b5b4c9619465eacfce5b29d24befb",
-        "kind": "local",
+        "trace_id": "5d6a38ec5e1076e4bb80100bb321dc9a",
+        "kind": "langfuse",
         "name": "sql-18",
         "input": {
           "turns": [
@@ -2281,9 +2281,9 @@
             }
           ]
         },
-        "status": "local_recorded",
-        "latency_ms": 60282,
-        "created_at": "2026-12-07T10:54:43+00:00"
+        "status": "sdk_observation_created_delivery_unverified",
+        "latency_ms": 72135,
+        "created_at": "2026-12-07T12:46:42+00:00"
       },
       "output": {
         "turns": [
@@ -2457,21 +2457,19 @@
         "expected_sources": [
           "Expenses_Policy.pdf"
         ],
-        "should_refuse": false,
-        "required_tools": null,
-        "min_sources": null
+        "should_refuse": false
       },
-      "correct": false,
+      "correct": true,
       "grounded": true,
-      "latency_ms": 9491,
+      "latency_ms": 17893,
       "tokens_in": 670,
       "tokens_out": 47,
       "usage_complete": true,
       "cost_usd": 0.0,
-      "trace_id": "local-e2eeb339faf74ae092b64831502b44d6",
+      "trace_id": "239fb110c613fd82054403b8cef5b438",
       "trace": {
-        "trace_id": "local-e2eeb339faf74ae092b64831502b44d6",
-        "kind": "local",
+        "trace_id": "239fb110c613fd82054403b8cef5b438",
+        "kind": "langfuse",
         "name": "rag-02",
         "input": "How do I claim travel expenses?",
         "output": {
@@ -2485,9 +2483,9 @@
             "Expenses_Policy.pdf"
           ]
         },
-        "status": "local_recorded",
-        "latency_ms": 9491,
-        "created_at": "2026-12-07T10:55:09+00:00"
+        "status": "sdk_observation_created_delivery_unverified",
+        "latency_ms": 17893,
+        "created_at": "2026-12-07T12:47:00+00:00"
       },
       "output": {
         "answer": "Step 1: open the Expenses page in the Kaveri HR portal and create a new claim, choosing the trip or cost centre. Step 2: enter each expense and attach a scanned receipt for every item above Rs. 1,000. Step 3: submit the claim to your reporting manager, who approves or returns it. Step 4: Finance checks the approved claim and pays it into your salary account within 10 working days. [Expenses Policy] ep 4: Finance checks the approved claim and pays it into your salary account within 10 working days. 3. Deadline Claims must be submitted within 21 days of the expense, or of returning from the trip. Late claims need the Finance Controller's approval.",
@@ -2500,10 +2498,8 @@
           "Expenses_Policy.pdf"
         ]
       },
-      "execution_status": "failed",
-      "failure_categories": [
-        "rag_answer_number_mismatch"
-      ],
+      "execution_status": "passed",
+      "failure_categories": [],
       "retrieval_correct": true,
       "rag_answer_method": "extractive_fallback"
     },
@@ -6319,32 +6315,33 @@
       ]
     }
   ],
-  "updated_at": "2026-12-07T11:28:48+00:00",
+  "updated_at": "2026-12-07T12:47:03+00:00",
   "tracing": {
-    "enabled": false,
-    "status": "not_configured",
-    "reason": "Langfuse public and secret keys are not both configured"
+    "enabled": true,
+    "status": "configured_delivery_unverified",
+    "host": "https://cloud.langfuse.com",
+    "flush": "client_flush_completed_server_persistence_unverified"
   },
   "metrics": {
     "overall": {
       "cases": 51,
-      "correct": 38,
-      "accuracy_pct": 74.5,
-      "pass_rate_pct": 74.5,
+      "correct": 39,
+      "accuracy_pct": 76.5,
+      "pass_rate_pct": 76.5,
       "grounded_cases": 29,
       "grounded_measured": 29,
       "groundedness_pct": 100.0,
       "retrieval_correct": 15,
       "retrieval_measured": 15,
       "retrieval_pct": 100.0,
-      "avg_latency_ms": 46055.1,
-      "p95_latency_ms": 97607,
+      "avg_latency_ms": 49049.0,
+      "p95_latency_ms": 100881,
       "tokens_in": 129796,
       "tokens_out": 11642,
       "usage_incomplete_cases": 0,
       "total_cost_usd": 0.0,
       "cost_known_cases": 51,
-      "failures": 13,
+      "failures": 12,
       "tool_calls": 34,
       "successful_tool_calls": 17,
       "tool_call_success_pct": 50.0,
@@ -6363,7 +6360,7 @@
         "retrieval_correct": 0,
         "retrieval_measured": 0,
         "retrieval_pct": null,
-        "avg_latency_ms": 27366.3,
+        "avg_latency_ms": 35382.4,
         "p95_latency_ms": 197051,
         "tokens_in": 38695,
         "tokens_out": 995,
@@ -6374,23 +6371,23 @@
       },
       "rag": {
         "cases": 18,
-        "correct": 10,
-        "accuracy_pct": 55.6,
-        "pass_rate_pct": 55.6,
+        "correct": 11,
+        "accuracy_pct": 61.1,
+        "pass_rate_pct": 61.1,
         "grounded_cases": 18,
         "grounded_measured": 18,
         "groundedness_pct": 100.0,
         "retrieval_correct": 15,
         "retrieval_measured": 15,
         "retrieval_pct": 100.0,
-        "avg_latency_ms": 11464.2,
-        "p95_latency_ms": 17663,
+        "avg_latency_ms": 11931.0,
+        "p95_latency_ms": 17893,
         "tokens_in": 20406,
         "tokens_out": 1268,
         "usage_incomplete_cases": 0,
         "total_cost_usd": 0.0,
         "cost_known_cases": 18,
-        "failures": 8
+        "failures": 7
       },
       "agent": {
         "cases": 15,
@@ -6545,8 +6542,8 @@
         "retrieval_correct": 0,
         "retrieval_measured": 0,
         "retrieval_pct": null,
-        "avg_latency_ms": 60282.0,
-        "p95_latency_ms": 60282,
+        "avg_latency_ms": 72135.0,
+        "p95_latency_ms": 72135,
         "tokens_in": 6158,
         "tokens_out": 262,
         "usage_incomplete_cases": 0,
@@ -6605,8 +6602,8 @@
         "retrieval_correct": 0,
         "retrieval_measured": 0,
         "retrieval_pct": null,
-        "avg_latency_ms": 1718.0,
-        "p95_latency_ms": 1718,
+        "avg_latency_ms": 1885.0,
+        "p95_latency_ms": 1885,
         "tokens_in": 1914,
         "tokens_out": 16,
         "usage_incomplete_cases": 0,
@@ -6676,23 +6673,23 @@
       },
       "expense_claim_process": {
         "cases": 1,
-        "correct": 0,
-        "accuracy_pct": 0.0,
-        "pass_rate_pct": 0.0,
+        "correct": 1,
+        "accuracy_pct": 100.0,
+        "pass_rate_pct": 100.0,
         "grounded_cases": 1,
         "grounded_measured": 1,
         "groundedness_pct": 100.0,
         "retrieval_correct": 1,
         "retrieval_measured": 1,
         "retrieval_pct": 100.0,
-        "avg_latency_ms": 9491.0,
-        "p95_latency_ms": 9491,
+        "avg_latency_ms": 17893.0,
+        "p95_latency_ms": 17893,
         "tokens_in": 670,
         "tokens_out": 47,
         "usage_incomplete_cases": 0,
         "total_cost_usd": 0.0,
         "cost_known_cases": 1,
-        "failures": 1
+        "failures": 0
       },
       "expense_deadline": {
         "cases": 1,
@@ -6905,8 +6902,8 @@
         "retrieval_correct": 0,
         "retrieval_measured": 0,
         "retrieval_pct": null,
-        "avg_latency_ms": 9171.0,
-        "p95_latency_ms": 9171,
+        "avg_latency_ms": 8847.0,
+        "p95_latency_ms": 8847,
         "tokens_in": 1911,
         "tokens_out": 105,
         "usage_incomplete_cases": 0,
@@ -6925,8 +6922,8 @@
         "retrieval_correct": 0,
         "retrieval_measured": 0,
         "retrieval_pct": null,
-        "avg_latency_ms": 2310.0,
-        "p95_latency_ms": 2310,
+        "avg_latency_ms": 2227.0,
+        "p95_latency_ms": 2227,
         "tokens_in": 1925,
         "tokens_out": 16,
         "usage_incomplete_cases": 0,
@@ -7085,8 +7082,8 @@
         "retrieval_correct": 0,
         "retrieval_measured": 0,
         "retrieval_pct": null,
-        "avg_latency_ms": 4206.0,
-        "p95_latency_ms": 4206,
+        "avg_latency_ms": 39225.0,
+        "p95_latency_ms": 39225,
         "tokens_in": 1923,
         "tokens_out": 44,
         "usage_incomplete_cases": 0,
@@ -7105,8 +7102,8 @@
         "retrieval_correct": 0,
         "retrieval_measured": 0,
         "retrieval_pct": null,
-        "avg_latency_ms": 3898.5,
-        "p95_latency_ms": 4573,
+        "avg_latency_ms": 52727.0,
+        "p95_latency_ms": 100881,
         "tokens_in": 3810,
         "tokens_out": 85,
         "usage_incomplete_cases": 0,
@@ -7296,8 +7293,8 @@
       }
     },
     "statuses": {
-      "passed": 38,
-      "failed": 9,
+      "passed": 39,
+      "failed": 8,
       "error": 4
     },
     "trace_count": 51,

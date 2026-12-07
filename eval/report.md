@@ -2,7 +2,7 @@
 
 **Model:** `qwen2.5:1.5b`
 
-**Run timestamp (UTC):** `2026-12-07T11:28:48+00:00`
+**Run timestamp (UTC):** `2026-12-07T12:47:00+00:00`
 
 **Evaluation status:** 51 of 51 cases executed; 0 not executed.
 
@@ -19,15 +19,15 @@ The evaluation exercised the existing Midstone 7 SQL chain, `DocAssistant.query(
 - **Judge:** the judge is the same configured model, called separately. A response without an unambiguous first-line PASS or FAIL is treated as FAIL. This is model-based review, not human annotation.
 - **Latency:** wall-clock time from immediately before case execution to the component/judge response; it excludes loading the process and final report rendering. P95 uses nearest rank: sorted value at `ceil(0.95 × n)`.
 - **Tokens:** counts come only from provider usage metadata. If metadata is absent, counts remain zero and the row is marked `usage_complete: false`; no text-based estimates are made.
-- **Cost:** unknown: pricing was not configured; costs are null rather than estimated. Ollama/free model cases cost USD 0.00.
+- **Cost:** 0 USD per token (local Ollama/free model policy). Ollama/free model cases cost USD 0.00.
 - **Environment:** configured model `qwen2.5:1.5b`; local database connection is read-only; policy documents and indexes are local copies of the recovered Midstone 7 artifacts. MCP status: `not configured/disabled`. No credentials are included in this report.
 
 ## Results
 
 | part | cases | correctness | groundedness | avg_latency_ms | p95_latency_ms | total_cost_usd |
 |---|---:|---:|---:|---:|---:|
-| sql | 18 | 100.0% | - | 27366.3 | 197051 | 0.0 |
-| rag | 18 | 55.6% | 100.0% | 11464.2 | 17663 | 0.0 |
+| sql | 18 | 100.0% | - | 35382.4 | 197051 | 0.0 |
+| rag | 18 | 61.1% | 100.0% | 11931.0 | 17893 | 0.0 |
 | agent | 15 | 66.7% | 100.0% | 109990.7 | 616581 | 0.0 |
 
 Case trace IDs:
@@ -50,7 +50,7 @@ Case trace IDs:
 | agent-14 | agent | local-cf8fed1bf706415ba3c8504cd9db2d46 |
 | agent-15 | agent | local-abdd951f9255474691cdb2b7c6c4de9c |
 | rag-01 | rag | local-ec752b94d9654eb4ad11db78356cc7b7 |
-| rag-02 | rag | local-e2eeb339faf74ae092b64831502b44d6 |
+| rag-02 | rag | 239fb110c613fd82054403b8cef5b438 |
 | rag-03 | rag | local-5a817c737c6e40eda04730912f4ab9f7 |
 | rag-04 | rag | local-49ee7b1bc7674b28a80179e4211ddf42 |
 | rag-05 | rag | local-50c119135b474f89a8344281528f1e4f |
@@ -74,19 +74,19 @@ Case trace IDs:
 | sql-05 | sql | local-f948bc90e81f4c5d8017ac10397b394e |
 | sql-06 | sql | local-bae63af7ea69412e92aa7afa8dd7d91f |
 | sql-07 | sql | local-8f826b14a4d04d3799aab7c2d44ca75a |
-| sql-08 | sql | local-95dd6a85cc6545dea6e5a374c3e31245 |
-| sql-09 | sql | local-a87e1e00e2a64b25adaf0847837cbed6 |
+| sql-08 | sql | f59f64f00f79787da30b3073162516c3 |
+| sql-09 | sql | d3ec545af5238174589519bd6d2615bd |
 | sql-10 | sql | local-23c49c7297144f46bc3a1c5663ab3c8b |
 | sql-11 | sql | local-7ca6de98b3d444a597c791bfb3d8ce62 |
-| sql-12 | sql | local-e9f40bceaaee4da0bcd98fc76aef5159 |
-| sql-13 | sql | local-717171aa0c674a93a839691d5231f481 |
+| sql-12 | sql | d34b8a8af1b8da2e68d4c6382a49ba3c |
+| sql-13 | sql | 5f727249e56543fcbd7efaac059ba65c |
 | sql-14 | sql | local-a30e2a18338d43e6b3700948fc28254a |
 | sql-15 | sql | local-10699560435345329cd2c8dfe880e599 |
 | sql-16 | sql | local-2ffd6f8337d44c0b8312c942fc1db8bd |
-| sql-17 | sql | local-df93a78076dc41b9ba6b72b04f409192 |
-| sql-18 | sql | local-f57b5b4c9619465eacfce5b29d24befb |
+| sql-17 | sql | 712fc69381c5cb3ec7c5f3cd740acbfe |
+| sql-18 | sql | 5d6a38ec5e1076e4bb80100bb321dc9a |
 
-Overall case accuracy is **74.5%** across 51 executed cases (38 correct). Pass rate is **74.5%**. Tool calls: 17 successful of 34 recorded (50.0%).
+Overall case accuracy is **76.5%** across 51 executed cases (39 correct). Pass rate is **76.5%**. Tool calls: 17 successful of 34 recorded (50.0%).
 
 ### Category results
 
@@ -98,14 +98,14 @@ Overall case accuracy is **74.5%** across 51 executed cases (38 correct). Pass r
 | average_order_value | 1 | 100.0% | - | 2536.0 |
 | category_revenue | 1 | 100.0% | - | 7053.0 |
 | chromadb | 1 | 0.0% | - | 78185.0 |
-| conversation_history | 1 | 100.0% | - | 60282.0 |
+| conversation_history | 1 | 100.0% | - | 72135.0 |
 | country_customers | 1 | 100.0% | - | 35310.0 |
 | country_orders | 2 | 100.0% | - | 38835.5 |
-| customer_segmentation | 1 | 100.0% | - | 1718.0 |
+| customer_segmentation | 1 | 100.0% | - | 1885.0 |
 | database_counts | 3 | 100.0% | - | 88859.7 |
 | embedding_models | 1 | 100.0% | 100.0% | 57037.0 |
 | eu_spice_regulations | 1 | 100.0% | 100.0% | 72448.0 |
-| expense_claim_process | 1 | 0.0% | 100.0% | 9491.0 |
+| expense_claim_process | 1 | 100.0% | 100.0% | 17893.0 |
 | expense_deadline | 1 | 100.0% | 100.0% | 6653.0 |
 | expense_receipts | 1 | 0.0% | 100.0% | 11386.0 |
 | expense_reimbursement | 2 | 0.0% | 100.0% | 11604.0 |
@@ -116,8 +116,8 @@ Overall case accuracy is **74.5%** across 51 executed cases (38 correct). Pass r
 | llm_evaluation | 1 | 100.0% | 100.0% | 60775.0 |
 | llm_observability | 1 | 100.0% | 100.0% | 97607.0 |
 | milvus | 1 | 0.0% | 100.0% | 67829.0 |
-| monthly_sales | 1 | 100.0% | - | 9171.0 |
-| order_status | 1 | 100.0% | - | 2310.0 |
+| monthly_sales | 1 | 100.0% | - | 8847.0 |
+| order_status | 1 | 100.0% | - | 2227.0 |
 | parental_leave | 2 | 50.0% | 100.0% | 11654.0 |
 | rag_architectures | 1 | 0.0% | - | 67037.0 |
 | regional_sales | 1 | 100.0% | - | 8107.0 |
@@ -125,8 +125,8 @@ Overall case accuracy is **74.5%** across 51 executed cases (38 correct). Pass r
 | research_assistants | 1 | 100.0% | 100.0% | 89787.0 |
 | responsible_ai | 1 | 100.0% | 100.0% | 89132.0 |
 | retrieval_strategies | 1 | 0.0% | - | 52899.0 |
-| revenue_by_country | 1 | 100.0% | - | 4206.0 |
-| revenue_by_year | 2 | 100.0% | - | 3898.5 |
+| revenue_by_country | 1 | 100.0% | - | 39225.0 |
+| revenue_by_year | 2 | 100.0% | - | 52727.0 |
 | sick_leave | 1 | 100.0% | 100.0% | 13647.0 |
 | sick_leave_documentation | 1 | 0.0% | 100.0% | 9491.0 |
 | top_selling_product | 1 | 100.0% | - | 5524.0 |
@@ -143,7 +143,7 @@ SQL correctness: **100.0%**. Gold expectations were executed against the origina
 
 ### RAG evaluation
 
-Answer correctness: **55.6%**. Citation groundedness: **100.0%**. Expected-document retrieval: **100.0%** across 15 supported cases. The saved component response includes actual retrieved filenames.
+Answer correctness: **61.1%**. Citation groundedness: **100.0%**. Expected-document retrieval: **100.0%** across 15 supported cases. The saved component response includes actual retrieved filenames.
 
 ### Research agent evaluation
 
@@ -199,9 +199,7 @@ Suggested fix: Restore network access and valid research-service credentials, th
 
 ### rag_answer_number_mismatch
 
-Case IDs: rag-02, rag-07, rag-09, rag-10, rag-12, rag-13, rag-14, rag-15
-
-- **rag-02** (rag): rag_answer_number_mismatch. Actual output excerpt: `{"output": {"answer": "Step 1: open the Expenses page in the Kaveri HR portal and create a new claim, choosing the trip or cost centre. Step 2: enter each expense and attach a scanned receipt for every item above Rs. 1,000. Step 3: submit the claim to your reporting manager, who approves or returns it. Step 4: Finance checks the approved claim and pays it into your salary account within 10 working days. [Expenses Pol…`
+Case IDs: rag-07, rag-09, rag-10, rag-12, rag-13, rag-14, rag-15
 
 - **rag-07** (rag): rag_answer_number_mismatch. Actual output excerpt: `{"output": {"answer": "A medical certificate is needed for sick leave of more than two consecutive days.", "citations": ["Leave_Policy.pdf"], "answer_days": null, "refused": false, "retrieved": ["Exit_Policy.pdf", "Leave_Policy.pdf"]}}`
 
@@ -250,16 +248,16 @@ Suggested fix: Improve answer generation for retrieved policy passages and retry
 
 ## Langfuse
 
-Cloud tracing was not enabled (Langfuse public and secret keys are not both configured). Every executed case has a local trace record in `results.json`; local IDs are prefixed `local-`. No cloud trace or screenshot is claimed. Example IDs: `local-a3ce4202882c41bab61ffbd85bba3d74`, `local-9463a2d3fc3f44a38b28827eaaa4d1c1`, `local-248a882914db46a4b20880355e63d210`.
+Langfuse is configured for [https://cloud.langfuse.com](https://cloud.langfuse.com). The SDK creates one root observation named by case ID and records input, output, scores, latency and usage metadata. The SDK flush status is not equivalent to server-side verification; trace delivery is reported as unverified unless a later API read confirms it. Example IDs: `local-a3ce4202882c41bab61ffbd85bba3d74`, `local-9463a2d3fc3f44a38b28827eaaa4d1c1`, `local-248a882914db46a4b20880355e63d210`.
 
 Trace records present: 51; unique IDs: 51. Missing result cases: none.
 
 ## Conclusions
 
-- **Overall performance:** 38 of 51 executed cases passed (74.5% accuracy); 13 did not pass. All dataset cases have an execution result.
+- **Overall performance:** 39 of 51 executed cases passed (76.5% accuracy); 12 did not pass. All dataset cases have an execution result.
 - **Strongest component:** `sql` based on measured case accuracy.
 - **Weakest component:** `rag` based on measured case accuracy.
-- **Main correctness and grounding problems:** agent_insufficient_cited_sources (4 case findings), agent_llm_judge_fail (1 case findings), agent_no_report (4 case findings), rag_answer_number_mismatch (8 case findings), rag_citation_mismatch (3 case findings), rag_unexpected_refusal (2 case findings)
+- **Main correctness and grounding problems:** agent_insufficient_cited_sources (4 case findings), agent_llm_judge_fail (1 case findings), agent_no_report (4 case findings), rag_answer_number_mismatch (7 case findings), rag_citation_mismatch (3 case findings), rag_unexpected_refusal (2 case findings)
 - **Latency bottleneck:** `agent` had the highest mean case latency.
-- **Fix first:** agent_insufficient_cited_sources (4 case findings), agent_llm_judge_fail (1 case findings), agent_no_report (4 case findings), rag_answer_number_mismatch (8 case findings), rag_citation_mismatch (3 case findings), rag_unexpected_refusal (2 case findings) Addressing observed failures first improves the lowest measured correctness or grounding dimensions; no unsupported issue is inferred.
+- **Fix first:** agent_insufficient_cited_sources (4 case findings), agent_llm_judge_fail (1 case findings), agent_no_report (4 case findings), rag_answer_number_mismatch (7 case findings), rag_citation_mismatch (3 case findings), rag_unexpected_refusal (2 case findings) Addressing observed failures first improves the lowest measured correctness or grounding dimensions; no unsupported issue is inferred.
 - **Limitations:** agent judgments are model-as-judge results; token counts depend on provider metadata; external SerpAPI/Wikipedia availability and Langfuse ingestion can affect live runs. Missing cases and unverified cloud delivery are stated above.

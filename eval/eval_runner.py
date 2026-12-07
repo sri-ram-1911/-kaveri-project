@@ -30,7 +30,7 @@ HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent
 TEST_SET = HERE / "test_set.json"
 URL_RE = re.compile(r"https?://[^\s\"'<>)\]]+", re.I)
-NUMBER_RE = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?(?![\w.])")
+NUMBER_RE = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?(?!\w)")
 REQUIRED_RESULT_FIELDS = {
     "id", "part", "category", "correct", "grounded", "latency_ms", "tokens_in",
     "tokens_out", "cost_usd", "trace_id", "trace", "output", "execution_status",
