@@ -105,6 +105,8 @@ def test_chain_retries_model_output_when_a_follow_up_filter_is_dropped(monkeypat
     monkeypatch.setattr("src.sql_chain.schema_index.tables_for", lambda _question: [
         "customers", "order_items", "orders", "products"
     ])
+    monkeypatch.setattr("src.sql_chain.schema_for", lambda _tables: "test schema")
+    monkeypatch.setattr("src.sql_chain.run_select", lambda _sql: (["product_name"], [["Handloom Saree"]]))
     chain = SqlChain(llm=fake_model)
     chain.history.add_user_message("And in 2023?")
     chain.history.add_ai_message(json.dumps({
@@ -132,6 +134,7 @@ def test_conversation_history_is_passed_when_generating_follow_up_sql(monkeypatc
             return next(generated)
 
     monkeypatch.setattr("src.sql_chain.schema_index.tables_for", lambda _question: ["orders"])
+    monkeypatch.setattr("src.sql_chain.schema_for", lambda _tables: "test schema")
     monkeypatch.setattr("src.sql_chain.run_select", lambda _sql: (["total"], [[10.0]]))
     chain = SqlChain(llm=FakeListChatModel(responses=["unused", "unused"]))
     chain.chain = RecordingChain()
@@ -155,12 +158,78 @@ def test_multicolumn_product_winner_extracts_name_from_actual_result_row():
     assert _answer_value("Which product earned the most from them that year?", columns, actual_rows) == "Handloom Saree"
 
 
+def test_explicit_order_row_count_repairs_distinct_customer_count(monkeypatch):
+    bad_sql = (
+        "SELECT COUNT(DISTINCT o.customer_id) FROM orders AS o "
+        "JOIN customers AS c ON c.customer_id = o.customer_id WHERE c.country = 'Germany'"
+    )
+    monkeypatch.setattr("src.sql_chain.schema_index.tables_for", lambda _question: ["customers", "orders"])
+    monkeypatch.setattr("src.sql_chain.schema_for", lambda _tables: "test schema")
+
+    def execute(sql):
+        assert "COUNT(*)" in sql
+        assert "COUNT(DISTINCT" not in sql
+        return ["count"], [[241]]
+
+    monkeypatch.setattr("src.sql_chain.run_select", execute)
+    chain = SqlChain(llm=FakeListChatModel(responses=[json.dumps({"sql": bad_sql})]))
+
+    result = chain.ask(
+        "How many orders were placed by customers in Germany across all years? "
+        "Count order rows, not unique customers."
+    )
+
+    assert result["answer_value"] == 241
+    assert result["sql"].startswith("SELECT COUNT(*)")
+    assert chain.last_repairs == [{"rule": "count_order_rows_not_unique_customers", "replacements": 1}]
+
+
 def test_product_revenue_query_must_use_line_total_and_exclude_cancelled():
     question = "Which product earned the most from them that year?"
     with pytest.raises(ValueError, match="line_total"):
         _validate_product_revenue(question, "SELECT SUM(o.total_amount) FROM orders o")
     with pytest.raises(ValueError, match="cancelled"):
         _validate_product_revenue(question, "SELECT SUM(oi.line_total) FROM order_items oi")
+
+
+def test_follow_up_repairs_quantity_aggregate_to_business_revenue_and_executes(monkeypatch):
+    bad_sql = (
+        "SELECT p.product_name, SUM(oi.quantity) AS revenue FROM order_items oi "
+        "JOIN orders o ON o.order_id=oi.order_id "
+        "JOIN products p ON p.product_id=oi.product_id "
+        "WHERE o.order_date >= '2023-01-01' "
+        "AND o.order_date < '2024-01-01' AND o.status <> 'cancelled' "
+        "GROUP BY p.product_name ORDER BY SUM(oi.quantity) DESC LIMIT 1"
+    )
+    monkeypatch.setattr("src.sql_chain.schema_index.tables_for", lambda _question: [
+        "customers", "order_items", "orders", "products"
+    ])
+    monkeypatch.setattr("src.sql_chain.schema_for", lambda _tables: "test schema")
+
+    def execute(sql):
+        assert "SUM(oi.line_total)" in sql
+        assert "SUM(oi.quantity)" not in sql
+        assert "JOIN customers AS c ON c.customer_id = o.customer_id" in sql
+        assert "c.country = 'Germany'" in sql
+        assert "o.status <> 'cancelled'" in sql
+        return ["product_name", "revenue"], [["Handloom Saree", 1234.56]]
+
+    monkeypatch.setattr("src.sql_chain.run_select", execute)
+    chain = SqlChain(llm=FakeListChatModel(responses=[json.dumps({"sql": bad_sql})]))
+    chain.history.add_user_message("What was total revenue from Germany in 2023?")
+    chain.history.add_ai_message(json.dumps({
+        "sql": "SELECT SUM(o.total_amount) FROM orders o JOIN customers c "
+               "ON c.customer_id=o.customer_id WHERE c.country='Germany' "
+               "AND o.order_date >= '2023-01-01' AND o.order_date < '2024-01-01'"
+    }))
+
+    result = chain.ask("Which product earned the most from them that year?")
+
+    assert result["answer_value"] == "Handloom Saree"
+    assert chain.last_repairs == [
+        {"rule": "product_revenue_uses_line_total", "replacements": 2},
+        {"rule": "preserve_prior_customer_country_filter", "predicate": "c.country = 'Germany'"},
+    ]
 
 
 def test_schema_index_keeps_customer_bridge_ahead_of_irrelevant_semantic_matches(monkeypatch):
