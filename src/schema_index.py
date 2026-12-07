@@ -48,8 +48,35 @@ def tables_for(question: str, k: int = TOP_K) -> list[str]:
     res = col.query(query_embeddings=embed([question]).tolist(), n_results=min(k, col.count()), include=["distances"])
     names, dists = (res["ids"] or [[]])[0], (res["distances"] or [[]])[0]
     picked = list(dict.fromkeys(n for n, d in zip(names, dists) if d <= MAX_DISTANCE))
-    # Add semantic join bridges, without exceeding four distinct tables.
-    if "orders" in picked and "regions" in picked and "customers" in table_descriptions() and "customers" not in picked:
-        picked.append("customers")
-    if "order_items" in picked and "orders" not in picked and "orders" in table_descriptions(): picked.append("orders")
-    return picked[:4]
+    # Semantic ranking alone can omit a join bridge (notably customers for
+    # country revenue). Pin the required tables first, then fill remaining
+    # slots with semantic matches. The longest required join path is four tables.
+    q = question.casefold()
+    has_region = bool(re.search(r"\b(region|regional|sales head)\b", q))
+    has_country = bool(re.search(r"\b(country|countries|germany|german|france|india|brazil|canada)\b", q))
+    has_order_metric = bool(re.search(r"\b(order|orders|revenue|sales|sold|units|value|amount)\b", q))
+    has_product = bool(re.search(r"\b(product|products|category|categories|item|items)\b", q))
+    required: list[str] = []
+    if has_region and has_order_metric:
+        required = ["orders", "customers", "regions"]
+        if has_product and re.search(r"\b(revenue|sales|sold|units|earned)\b", q):
+            required = ["orders", "customers", "regions", "order_items"]
+    elif has_product and re.search(r"\b(revenue|sales|sold|units|earned|most)\b", q):
+        required = ["order_items", "orders", "products"]
+        if has_country:
+            required.append("customers")
+    elif has_country and has_order_metric:
+        required = ["orders", "customers"]
+    elif re.search(r"\b(customer|customers|segment|segmentation)\b", q):
+        required = ["customers"]
+    elif has_order_metric:
+        required = ["orders"]
+    elif has_product:
+        required = ["products"]
+
+    available = set(table_descriptions())
+    required = [name for name in required if name in available]
+    ordered = required + [name for name in picked if name not in required]
+    # Chroma's result can contain only known IDs, but filter defensively.
+    ordered = [name for name in ordered if name in available]
+    return list(dict.fromkeys(ordered))[:4]
