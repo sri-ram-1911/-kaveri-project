@@ -43,6 +43,12 @@ def test_sql_comparison_uses_tolerance_text_casefold_and_nested_rows():
     assert not evaluation._same(62713.62, 62713.60)
 
 
+def test_rag_number_extraction_accepts_thousands_separator_before_sentence_punctuation():
+    assert {1000.0, 10.0, 21.0}.issubset(evaluation._numbers(
+        "Receipts above Rs. 1,000. Reimbursements take 10 days; submit within 21 days."
+    ))
+
+
 def test_readonly_database_url_is_required():
     evaluation.validate_readonly_database_url(
         "sqlite:///file:D:/Midstone%205/kaveri.db?mode=ro&uri=true"
