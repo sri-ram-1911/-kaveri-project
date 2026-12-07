@@ -221,6 +221,7 @@ def test_report_table_is_generated_from_metrics_not_hand_entered():
     results["metrics"] = evaluation.calculate_metrics(results)
     table = evaluation.results_table(results)
     assert "| sql | 1 | 100.0% | - |" in table
+    assert "| sql-a | sql | local-report-test |" in table
     report = evaluation.generate_report(results, [{"id": "sql-a", "part": "sql"}],
                                         {"enabled": False, "status": "not_configured"})
     assert "100.0%" in report

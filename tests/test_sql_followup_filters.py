@@ -158,6 +158,32 @@ def test_multicolumn_product_winner_extracts_name_from_actual_result_row():
     assert _answer_value("Which product earned the most from them that year?", columns, actual_rows) == "Handloom Saree"
 
 
+def test_explicit_order_row_count_repairs_distinct_customer_count(monkeypatch):
+    bad_sql = (
+        "SELECT COUNT(DISTINCT o.customer_id) FROM orders AS o "
+        "JOIN customers AS c ON c.customer_id = o.customer_id WHERE c.country = 'Germany'"
+    )
+    monkeypatch.setattr("src.sql_chain.schema_index.tables_for", lambda _question: ["customers", "orders"])
+    monkeypatch.setattr("src.sql_chain.schema_for", lambda _tables: "test schema")
+
+    def execute(sql):
+        assert "COUNT(*)" in sql
+        assert "COUNT(DISTINCT" not in sql
+        return ["count"], [[241]]
+
+    monkeypatch.setattr("src.sql_chain.run_select", execute)
+    chain = SqlChain(llm=FakeListChatModel(responses=[json.dumps({"sql": bad_sql})]))
+
+    result = chain.ask(
+        "How many orders were placed by customers in Germany across all years? "
+        "Count order rows, not unique customers."
+    )
+
+    assert result["answer_value"] == 241
+    assert result["sql"].startswith("SELECT COUNT(*)")
+    assert chain.last_repairs == [{"rule": "count_order_rows_not_unique_customers", "replacements": 1}]
+
+
 def test_product_revenue_query_must_use_line_total_and_exclude_cancelled():
     question = "Which product earned the most from them that year?"
     with pytest.raises(ValueError, match="line_total"):
