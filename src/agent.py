@@ -14,6 +14,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from datetime import datetime, timezone
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
@@ -48,6 +49,7 @@ def _safe_tool_error(error: Exception) -> str:
 HISTORY_URL = os.getenv("HISTORY_URL", "sqlite:///agent_history.db")
 MAX_TOOL_CALLS = 6
 MAX_SEARCHES = 2          # SerpAPI free plan: 100 searches a month
+MAX_WIKIPEDIA_CALLS = 2
 MAX_REPORT_REVISIONS = 3
 REQUIRED = ("serpapi_search", "wikipedia")
 URL_RE = re.compile(r"https?://[^\s\"'<>)\]]+")
@@ -227,7 +229,16 @@ def serpapi_search(query: str) -> str:
     if not key:
         return json.dumps({"error": "SERPAPI_API_KEY is not set"})
     q = urllib.parse.urlencode({"engine": "google", "q": query, "num": 5, "api_key": key})
-    data = _get(f"https://serpapi.com/search.json?{q}")
+    try:
+        data = _get(f"https://serpapi.com/search.json?{q}")
+    except HTTPError as error:
+        if error.code in {401, 403}:
+            return json.dumps({"error": f"SerpAPI authorization failed (HTTP {error.code}); check SERPAPI_API_KEY and account access."})
+        if error.code == 429:
+            return json.dumps({"error": "SerpAPI rate limit reached (HTTP 429); retry after the provider's reset."})
+        return json.dumps({"error": f"SerpAPI request failed (HTTP {error.code})."})
+    except URLError as error:
+        return json.dumps({"error": f"SerpAPI network request failed: {_safe_tool_error(error)}"})
     results = [{"title": r.get("title"), "link": r.get("link"), "snippet": r.get("snippet")}
                for r in data.get("organic_results", [])[:5]]
     out = json.dumps(results, ensure_ascii=False)
@@ -241,16 +252,70 @@ def serpapi_search(query: str) -> str:
 
 @tool
 def wikipedia(query: str) -> str:
-    """Look a topic up on Wikipedia. Returns the best page's summary and URL."""
-    q = urllib.parse.urlencode({"action": "query", "list": "search", "srsearch": query,
-                                "srlimit": 1, "format": "json"})
-    hits = _get(f"https://en.wikipedia.org/w/api.php?{q}").get("query", {}).get("search", [])
-    if not hits:
-        return json.dumps({"error": f"no Wikipedia page for {query!r}"})
-    title = urllib.parse.quote(hits[0]["title"].replace(" ", "_"))
-    page = _get(f"https://en.wikipedia.org/api/rest_v1/page/summary/{title}")
-    return json.dumps({"title": page.get("title"), "url": page.get("content_urls", {}).get("desktop", {}).get("page"),
-                       "summary": page.get("extract")}, ensure_ascii=False)
+    """Search Wikipedia and return up to three distinct matching page summaries and URLs."""
+    generic = {"about", "approach", "approaches", "architecture", "compare", "daily", "deployment",
+               "explain", "how", "main", "overview", "research", "responsible", "scaling",
+               "source", "sources", "system", "topic", "use", "using", "what", "when",
+               "which", "why", "with", "and", "the", "for", "from", "three", "different",
+               "latest", "overview", "pros", "cons", "versus", "vs", "best", "today",
+               "research", "citing", "cite", "citation", "citations", "task"}
+    terms = re.findall(r"[A-Za-z][A-Za-z0-9-]*", query)
+    entities = [term for term in terms if (term.isupper() or
+               (term[:1].isupper() and term.casefold() not in generic))]
+    query_terms = {re.sub(r"s$", "", term.casefold()) for term in terms
+                   if term.casefold() not in generic}
+    # Broad task instructions often dominate Wikipedia's ranking (for example,
+    # "compare approaches" may return an unrelated machine-learning page). Add
+    # evidence queries built from the subject terms, keeping actual query terms
+    # and validating every returned title/summary below.
+    subject_terms = [term for term in terms if term.casefold() not in generic]
+    subject_phrase = " ".join(subject_terms[:5]).strip()
+    singular_phrase = re.sub(r"\bdatabases\b", "database", subject_phrase, flags=re.I)
+    search_queries = []
+    seen_queries = set()
+    for item in (singular_phrase, subject_phrase, query.strip(), *entities):
+        normalized = item.casefold().strip()
+        if normalized and normalized not in seen_queries:
+            search_queries.append(item)
+            seen_queries.add(normalized)
+    results, seen, checked_titles = [], set(), set()
+    for search_query in search_queries:
+        q = urllib.parse.urlencode({"action": "query", "list": "search", "srsearch": search_query,
+                                    "srlimit": 8, "format": "json"})
+        hits = _get(f"https://en.wikipedia.org/w/api.php?{q}").get("query", {}).get("search", [])
+        for hit in hits:
+            title = str(hit.get("title") or "").strip()
+            if not title or title.casefold() in checked_titles:
+                continue
+            checked_titles.add(title.casefold())
+            page_title = urllib.parse.quote(title.replace(" ", "_"), safe="")
+            try:
+                page = _get(f"https://en.wikipedia.org/api/rest_v1/page/summary/{page_title}")
+            except (HTTPError, URLError):
+                continue
+            url = str(page.get("content_urls", {}).get("desktop", {}).get("page") or "").rstrip(".,;:")
+            parsed = urlsplit(url)
+            summary = str(page.get("extract") or "").strip()
+            title_terms = set(re.findall(r"[a-z0-9]+", title.casefold()))
+            summary_terms = set(re.findall(r"[a-z0-9]+", summary.casefold()))
+            title_overlap = title_terms & query_terms
+            title_match = len(title_overlap) >= min(2, len(query_terms)) or any(
+                entity.casefold() in title.casefold() for entity in entities
+            )
+            summary_matches = len(summary_terms & query_terms)
+            relevant = title_match or summary_matches >= min(2, len(query_terms))
+            if (parsed.scheme != "https" or parsed.netloc.casefold() != "en.wikipedia.org"
+                    or url in seen or len(summary) < 40 or not relevant):
+                continue
+            seen.add(url)
+            results.append({"title": page.get("title") or title, "url": url,
+                            "summary": summary[:1800], "search_query": search_query})
+            if len(results) == 3:
+                break
+        if len(results) == 3:
+            break
+    return json.dumps(results if results else {"error": "Wikipedia returned no usable page summaries."},
+                      ensure_ascii=False)
 
 
 # ── history ──
@@ -326,7 +391,7 @@ class ResearchAgent:
             }
 
         save_details()
-        reminded = False
+        reminded_tools: set[str] = set()
         report = ""
         for _turn in range(MAX_TOOL_CALLS + MAX_REPORT_REVISIONS + 2):
             ai = (required_model or model).invoke(messages)
@@ -353,9 +418,9 @@ class ResearchAgent:
                 missing = [name for name in self.required
                            if (not any(tool_name.startswith("mcp:") for tool_name in used)
                                if name == "mcp" else name not in used)]
-                if missing and not reminded and len(trace) < MAX_TOOL_CALLS:
-                    reminded = True       # the check is in code, not only in the prompt
-                    target = missing[0]
+                target = next((name for name in missing if name not in reminded_tools), None)
+                if target and len(trace) < MAX_TOOL_CALLS:
+                    reminded_tools.add(target)  # force each required tool independently
                     messages.append(HumanMessage(
                         f"Your next response must call the registered {target} tool for this research task. "
                         "Use a string query argument. Do not write the report yet."
@@ -365,6 +430,22 @@ class ResearchAgent:
                     try:
                         required_model = self.llm.bind_tools(registered_tools, tool_choice=target)
                     except TypeError:  # compatibility with simple injected test models
+                        required_model = model
+                    continue
+                wikipedia_calls = sum(step["tool"] == "wikipedia" for step in trace)
+                usable_urls = {url for url in urls if urlsplit(url).scheme in {"http", "https"}}
+                if (not target and "wikipedia_relevance_retry" not in reminded_tools
+                        and len(usable_urls) < 2 and wikipedia_calls < MAX_WIKIPEDIA_CALLS
+                        and len(trace) < MAX_TOOL_CALLS):
+                    messages.append(HumanMessage(
+                        "The Wikipedia tool results did not provide two relevant source URLs. "
+                        "Make one more actual Wikipedia tool call using the exact named entity or a "
+                        "narrower task-specific query. Do not cite unrelated pages and do not write a report yet."
+                    ))
+                    reminded_tools.add("wikipedia_relevance_retry")
+                    try:
+                        required_model = self.llm.bind_tools(registered_tools, tool_choice="wikipedia")
+                    except TypeError:
                         required_model = model
                     continue
                 report = _structured_report(self.llm, task, outputs, urls)
@@ -386,15 +467,14 @@ class ResearchAgent:
                     except Exception as error:
                         out = json.dumps({"error": _safe_tool_error(error)})
                     executed = True
-                    label = "mcp:" + call["name"][4:] if call["name"].startswith("mcp_") else call["name"]
-                    trace_input = call["args"].get("query") or json.dumps(call["args"], ensure_ascii=False)
-                    trace.append({"step": len(trace) + 1, "tool": label, "input": trace_input})
-                    outputs.append(out)
-                    tool_call_ids.append(str(call["id"]))
-                    urls += [u.rstrip(".,") for u in URL_RE.findall(out)]
                 label = ("mcp:" + call["name"][4:] if str(call["name"]).startswith("mcp_")
                          else str(call["name"]))
                 trace_input = call["args"].get("query") or json.dumps(call["args"], ensure_ascii=False)
+                # Preserve every model-issued tool call, including rejected calls and errors.
+                trace.append({"step": len(trace) + 1, "tool": label, "input": trace_input})
+                outputs.append(out)
+                tool_call_ids.append(str(call["id"]))
+                urls += [u.rstrip(".,") for u in URL_RE.findall(out)]
                 tool_results.append({"step": len(tool_results) + 1, "call_id": str(call["id"]),
                                      "tool": label, "input": trace_input, "output": out,
                                      "executed": executed})

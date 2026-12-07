@@ -198,6 +198,72 @@ def _missing_prior_filters(previous_sql: str, new_sql: str, question: str) -> li
     return [p for p in required if not any(equivalent(p, candidate) for candidate in current)]
 
 
+def _repair_prior_country_filter(previous_sql: str, new_sql: str, question: str) -> tuple[str, dict | None]:
+    """Carry a lost customer-country filter into an orders query with a real join."""
+    missing = _missing_prior_filters(previous_sql, new_sql, question)
+    country = next((predicate for predicate in missing
+                    if re.search(r"\bcountry\b", predicate, re.I)), None)
+    if not country:
+        return new_sql, None
+
+    reserved = {"as", "join", "where", "group", "order", "limit", "on", "left", "right", "inner"}
+
+    def alias_for(sql: str, table: str) -> str | None:
+        pattern = rf"\b(?:FROM|JOIN)\s+{re.escape(table)}\b(?:\s+AS)?(?:\s+([A-Za-z_]\w*))?"
+        for match in re.finditer(pattern, sql, re.I):
+            alias = match.group(1)
+            if alias and alias.casefold() not in reserved:
+                return alias
+            return table
+        return None
+
+    sql = new_sql
+    order_alias = alias_for(sql, "orders")
+    if not order_alias and re.search(r"\border_items\b", sql, re.I):
+        items_alias = alias_for(sql, "order_items") or "order_items"
+        join = f" JOIN orders AS o ON o.order_id = {items_alias}.order_id"
+        sql = _insert_join_before_where(sql, join)
+        order_alias = "o"
+    if not order_alias:
+        return new_sql, None
+
+    customer_alias = alias_for(sql, "customers")
+    if not customer_alias:
+        customer_alias = "c"
+        if re.search(rf"\b{customer_alias}\b", sql, re.I):
+            customer_alias = "customer_filter"
+        join = f" JOIN customers AS {customer_alias} ON {customer_alias}.customer_id = {order_alias}.customer_id"
+        sql = _insert_join_before_where(sql, join)
+
+    comparison = re.search(r"\bcountry\b\s*(=|<>|!=|LIKE)\s*(.+)$", country, re.I)
+    if not comparison:
+        return new_sql, None
+    predicate = f"{customer_alias}.country {comparison.group(1)} {comparison.group(2).strip()}"
+    sql = _append_where_predicate(sql, predicate)
+    if any(re.search(r"\bcountry\b", predicate, re.I)
+           for predicate in _missing_prior_filters(previous_sql, sql, question)):
+        return new_sql, None
+    return sql, {"rule": "preserve_prior_customer_country_filter", "predicate": predicate}
+
+
+def _insert_join_before_where(sql: str, join: str) -> str:
+    boundary = re.search(r"\bWHERE\b|\bGROUP\s+BY\b|\bORDER\s+BY\b|\bLIMIT\b", sql, re.I)
+    if not boundary:
+        return sql.rstrip() + join
+    return sql[:boundary.start()].rstrip() + join + " " + sql[boundary.start():].lstrip()
+
+
+def _append_where_predicate(sql: str, predicate: str) -> str:
+    where = re.search(r"\bWHERE\b", sql, re.I)
+    if where:
+        boundary = re.search(r"\bGROUP\s+BY\b|\bORDER\s+BY\b|\bLIMIT\b", sql[where.end():], re.I)
+        offset = where.end() + boundary.start() if boundary else len(sql)
+        return sql[:offset].rstrip() + " AND " + predicate + " " + sql[offset:].lstrip()
+    boundary = re.search(r"\bGROUP\s+BY\b|\bORDER\s+BY\b|\bLIMIT\b", sql, re.I)
+    offset = boundary.start() if boundary else len(sql)
+    return sql[:offset].rstrip() + " WHERE " + predicate + " " + sql[offset:].lstrip()
+
+
 def _answer_value(question: str, columns: list[str], rows: list[list]) :
     """Extract the requested scalar from actual query rows using returned column names."""
     if not rows:
@@ -237,6 +303,47 @@ def _validate_product_revenue(question: str, sql: str) -> None:
         raise ValueError("Product revenue must exclude cancelled orders")
 
 
+def _repair_product_revenue_aggregate(question: str, sql: str) -> tuple[str, dict | None]:
+    """Apply the brief's unambiguous product-revenue rule to a model SQL candidate."""
+    asks_product_revenue = (re.search(r"\bproduct\b", question, re.I)
+                            and re.search(r"\b(earn|earned|earning|revenue|sales)\b", question, re.I))
+    if not asks_product_revenue or not re.search(r"\border_items\b", sql, re.I):
+        return sql, None
+    reserved = {"join", "where", "group", "order", "limit", "on", "left", "right", "inner"}
+    aliases = []
+    for match in re.finditer(r"\border_items\b(?:\s+AS)?\s+([A-Za-z_]\w*)", sql, re.I):
+        alias = match.group(1)
+        if alias.casefold() not in reserved and alias.casefold() != "as":
+            aliases.append(alias)
+    if aliases:
+        alias_expr = "(?:" + "|".join(re.escape(alias) for alias in aliases) + ")"
+        quantity_expr = rf"{alias_expr}\s*\.\s*quantity"
+    else:
+        quantity_expr = r"quantity"
+    pattern = re.compile(rf"\bSUM\s*\(\s*{quantity_expr}\s*\)", re.I)
+    repaired, count = pattern.subn(
+        lambda match: re.sub(r"\bquantity\b", "line_total", match.group(0), flags=re.I), sql
+    )
+    if not count:
+        return sql, None
+    return repaired, {"rule": "product_revenue_uses_line_total", "replacements": count}
+
+
+def _repair_order_row_count(question: str, sql: str) -> tuple[str, dict | None]:
+    """Count order rows when the question explicitly distinguishes them from customers."""
+    asks_order_rows = bool(
+        re.search(r"\bhow many\s+orders?\b", question, re.I)
+        or re.search(r"\bcount\s+(?:the\s+)?order\s+rows?\b", question, re.I)
+    )
+    if not asks_order_rows or not re.search(r"\bFROM\s+orders\b", sql, re.I):
+        return sql, None
+    pattern = re.compile(r"\bCOUNT\s*\(\s*DISTINCT\s+(?:[A-Za-z_]\w*\s*\.\s*)?customer_id\s*\)", re.I)
+    repaired, count = pattern.subn("COUNT(*)", sql)
+    if not count:
+        return sql, None
+    return repaired, {"rule": "count_order_rows_not_unique_customers", "replacements": count}
+
+
 def schema_for(tables: list[str]) -> str:
     insp = inspect(engine)
     return "\n".join(f"{t}({', '.join(c['name'] + ' ' + str(c['type']) for c in insp.get_columns(t))})"
@@ -263,6 +370,7 @@ class SqlChain:
         self.chain = self.prompt | self.llm | StrOutputParser()
         self.last_usage = {"tokens_in": 0, "tokens_out": 0, "usage_responses": 0,
                            "usage_unavailable_responses": 0, "usage_complete": True}
+        self.last_repairs = []
         self._usage_handler = _UsageHandler()
 
     def _invoke(self, inputs: dict) -> str:
@@ -290,6 +398,7 @@ class SqlChain:
 
     def ask(self, question: str) -> dict:
         self._usage_handler = _UsageHandler()
+        self.last_repairs = []
         tables = self._tables(question)
         # The schema text is passed as a variable, never parsed as a template: its braces stay literal.
         system = _read("nl2sql_system.md").replace("{schema}", schema_for(tables)) + "\n\n" + FOLLOW_UP
@@ -300,6 +409,16 @@ class SqlChain:
                              for m in reversed(self.history.messages)
                              if isinstance(m, AIMessage) and m.content), "")
         for attempt in range(4):
+            sql, repair = _repair_order_row_count(question, sql)
+            if repair:
+                self.last_repairs.append(repair)
+            sql, repair = _repair_product_revenue_aggregate(question, sql)
+            if repair:
+                self.last_repairs.append(repair)
+            if previous_sql:
+                sql, repair = _repair_prior_country_filter(previous_sql, sql, question)
+                if repair:
+                    self.last_repairs.append(repair)
             semantic_error = None
             try:
                 _validate_product_revenue(question, sql)
@@ -332,6 +451,9 @@ class SqlChain:
                                   "Join through the tables the columns belong to, and reply with the "
                                   'corrected query as JSON: {"sql": "..."}')
             sql = str(parse_json(self._invoke(inputs)).get("sql", "")).strip().rstrip(";")
+            sql, repair = _repair_product_revenue_aggregate(question, sql)
+            if repair:
+                self.last_repairs.append(repair)
             _validate_product_revenue(question, sql)
             cols, rows = run_select(sql)
         # A single-row winner query often includes both the winning name and its
