@@ -21,7 +21,7 @@ Overall: **38/51 (74.5%)**. These are the fresh compliance-run results; the prev
 
 | Requirement | Status | Evidence |
 |---|---|---|
-| Preserve prior improvement metrics and baseline separately | PASS | `eval/results.json` remains the baseline (23/51); `eval/improvement_results.json` remains 38/51. Fresh compliance results are in `eval/compliance_results.json`. |
+| Preserve prior improvement metrics and baseline separately | PASS | The original baseline is preserved unchanged in `eval/baseline_results.json` (23/51); `eval/improvement_results.json` remains 38/51. The latest genuine compliance run is in both `eval/compliance_results.json` and submission `eval/results.json` (38/51). |
 | SQL, RAG, agent counts (at least 15 each) | PASS | Test set contains 18 SQL, 18 RAG, and 15 agent cases. |
 | Seven required capstone inputs | PASS | Three mandatory SQL questions, three mandatory RAG questions, and the required vector-database research task are present. |
 | Gold SQL and expected values | PASS | All 18 gold queries were executed against the configured SQLite database in `mode=ro`; cleaned customer count was verified as 128. |

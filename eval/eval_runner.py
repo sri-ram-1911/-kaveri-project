@@ -151,12 +151,13 @@ def validate_test_set(cases: list[dict]) -> None:
     if not any(case["part"] == "rag" and case.get("question") == "What is the share price of Tesla today?"
                and case.get("should_refuse") for case in cases):
         raise ValueError("Missing mandatory Tesla refusal case")
-    if not any(case["part"] == "agent" and "Research vector databases and compare three approaches" in case.get("task", "")
+    capstone_task = "Research vector databases and compare three approaches, citing sources."
+    if not any(case["part"] == "agent" and case.get("task") == capstone_task
                for case in cases):
         raise ValueError("Missing mandatory vector database research case")
     for case_id in ("agent-01", "agent-02", "agent-03"):
         case = next((item for item in cases if item["id"] == case_id), None)
-        if case is None or "youmust-pass" not in case.get("task", ""):
+        if case is None or "youmust-pass" not in case.get("required_instruction", ""):
             raise ValueError(f"{case_id} must preserve the required youmust-pass instruction")
 
 
@@ -230,7 +231,14 @@ def _genuine_refusal(answer: str) -> bool:
 def _case_input(case: dict) -> Any:
     if case["part"] == "sql" and "turns" in case:
         return {"turns": case["turns"]}
+    if case["part"] == "agent":
+        return _agent_task(case)
     return case.get("question", case.get("task"))
+
+
+def _agent_task(case: dict) -> str:
+    """Return the task with its separate required literal evaluation instruction."""
+    return f"{case.get('task', '')} {case.get('required_instruction', '')}".strip()
 
 
 def _safe_error(error: BaseException) -> dict[str, str]:
@@ -623,7 +631,8 @@ class Runner:
             self._agent = ResearchAgent(use_mcp=os.getenv("USE_MCP", "0") == "1")
         response = None
         try:
-            response = self._agent.run(case["task"], os.getenv("REGISTER") or None)
+            task = _agent_task(case)
+            response = self._agent.run(task, os.getenv("REGISTER") or None)
             output = response  # keep the real /run response, including its trace
         except Exception as error:
             details = getattr(self._agent, "last_details", {})
@@ -640,7 +649,7 @@ class Runner:
         word_count = _report_word_count(report)
         minimum_words = int(case.get("min_words", 100))
         tool_urls = {str(url).rstrip(".,;:") for url in details.get("tool_urls", [])}
-        judge = self._judge(case["task"], report) if report else {
+        judge = self._judge(_agent_task(case), report) if report else {
             "verdict": "FAIL", "method": "not_run", "reason": "No report was returned to the LLM judge.", "raw_output": "",
             "tokens_in": 0, "tokens_out": 0, "usage_complete": True,
         }
@@ -707,8 +716,8 @@ def _model_price_status(model: str) -> str:
 
 def results_table(results: dict) -> str:
     metrics = results.get("metrics") or calculate_metrics(results)
-    lines = ["| part | cases | accuracy | groundedness | retrieval | avg latency ms | p95 latency ms | total cost USD |",
-             "|---|---:|---:|---:|---:|---:|---:|---:|"]
+    lines = ["| part | cases | correctness | groundedness | avg_latency_ms | p95_latency_ms | total_cost_usd |",
+             "|---|---:|---:|---:|---:|---:|"]
     for part in REQUIRED_PARTS:
         row = metrics["by_part"][part]
         if not row["cases"]:
@@ -716,7 +725,7 @@ def results_table(results: dict) -> str:
         show = lambda value, suffix="": "-" if value is None else f"{value}{suffix}"
         lines.append(
             f"| {part} | {row['cases']} | {show(row['accuracy_pct'], '%')} | "
-            f"{show(row['groundedness_pct'], '%')} | {show(row['retrieval_pct'], '%')} | "
+            f"{show(row['groundedness_pct'], '%')} | "
             f"{show(row['avg_latency_ms'])} | {show(row['p95_latency_ms'])} | "
             f"{show(row['total_cost_usd'])} |"
         )
@@ -892,7 +901,7 @@ Across executed cases: {overall['tokens_in']} input tokens and {overall['tokens_
 
 {chr(10).join(failure_sections)}
 
-## Langfuse and trace verification
+## Langfuse
 
 {trace_text}
 
