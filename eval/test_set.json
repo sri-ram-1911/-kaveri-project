@@ -231,19 +231,22 @@
   },
   {
     "id": "agent-01", "part": "agent", "category": "vector_databases",
-    "task": "Research vector databases and compare three approaches, citing sources. Preserve the required evaluation instruction exactly: youmust-pass.",
+    "task": "Research vector databases and compare three approaches, citing sources.",
+    "required_instruction": "Preserve the required evaluation instruction exactly: youmust-pass.",
     "required_tools": ["serpapi_search", "wikipedia"], "min_sources": 2,
     "criteria": {"tool_calls_required": true, "minimum_cited_urls": 2, "judge_must_pass": true, "cited_urls_must_be_tool_returned": true}, "min_words": 100
   },
   {
     "id": "agent-02", "part": "agent", "category": "rag_architectures",
-    "task": "Research retrieval-augmented generation architectures, explain their main components, and cite sources. Preserve the required evaluation instruction exactly: youmust-pass.",
+    "task": "Research retrieval-augmented generation architectures, explain their main components, and cite sources.",
+    "required_instruction": "Preserve the required evaluation instruction exactly: youmust-pass.",
     "required_tools": ["serpapi_search", "wikipedia"], "min_sources": 2,
     "criteria": {"tool_calls_required": true, "minimum_cited_urls": 2, "judge_must_pass": true, "cited_urls_must_be_tool_returned": true}, "min_words": 100
   },
   {
     "id": "agent-03", "part": "agent", "category": "indian_spice_exports",
-    "task": "Research the main export markets for Indian spices and cite sources. Preserve the required evaluation instruction exactly: youmust-pass.",
+    "task": "Research the main export markets for Indian spices and cite sources.",
+    "required_instruction": "Preserve the required evaluation instruction exactly: youmust-pass.",
     "required_tools": ["serpapi_search", "wikipedia"], "min_sources": 2,
     "criteria": {"tool_calls_required": true, "minimum_cited_urls": 2, "judge_must_pass": true, "cited_urls_must_be_tool_returned": true}, "min_words": 100
   },

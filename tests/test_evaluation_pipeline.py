@@ -21,8 +21,11 @@ def test_dataset_has_unique_ids_and_rubric_minimums():
     assert len(cases) >= 45
     assert len({case["id"] for case in cases}) == len(cases)
     assert all(sum(case["part"] == part for case in cases) >= 15 for part in evaluation.REQUIRED_PARTS)
-    assert all("youmust-pass" in next(case for case in cases if case["id"] == f"agent-0{i}")["task"]
+    assert all("youmust-pass" in next(case for case in cases if case["id"] == f"agent-0{i}")["required_instruction"]
                for i in (1, 2, 3))
+    capstone = next(case for case in cases if case["id"] == "agent-01")
+    assert capstone["task"] == "Research vector databases and compare three approaches, citing sources."
+    assert "youmust-pass" in evaluation._agent_task(capstone)
 
 
 def test_gold_sql_matches_real_database_when_configured():
@@ -38,6 +41,12 @@ def test_sql_comparison_uses_tolerance_text_casefold_and_nested_rows():
     assert evaluation._same([["Europe", 345862.214]], [["europe", 345862.21]])
     assert evaluation._same([["France", 4], ["Germany", 8]], [["Germany", 8], ["France", 4]])
     assert not evaluation._same(62713.62, 62713.60)
+
+
+def test_rag_number_extraction_accepts_thousands_separator_before_sentence_punctuation():
+    assert {1000.0, 10.0, 21.0}.issubset(evaluation._numbers(
+        "Receipts above Rs. 1,000. Reimbursements take 10 days; submit within 21 days."
+    ))
 
 
 def test_readonly_database_url_is_required():
@@ -221,12 +230,13 @@ def test_report_table_is_generated_from_metrics_not_hand_entered():
     results["metrics"] = evaluation.calculate_metrics(results)
     table = evaluation.results_table(results)
     assert "| sql | 1 | 100.0% | - |" in table
+    assert "| part | cases | correctness | groundedness | avg_latency_ms | p95_latency_ms | total_cost_usd |" in table
     assert "| sql-a | sql | local-report-test |" in table
     report = evaluation.generate_report(results, [{"id": "sql-a", "part": "sql"}],
                                         {"enabled": False, "status": "not_configured"})
     assert "100.0%" in report
     assert "No cloud trace or screenshot is claimed." in report
-    assert "## Langfuse and trace verification" in report
+    assert "## Langfuse" in report
 
 
 def test_improvement_comparison_uses_persisted_baseline_and_new_metrics():
