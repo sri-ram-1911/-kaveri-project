@@ -27,6 +27,9 @@ class Reply:
     streamed: bool = False
     chunks: int = 0
     latency_ms: int = 0
+    tokens_in: int = 0
+    tokens_out: int = 0
+    usage_available: bool = False
 
 
 class RunLog:
@@ -77,6 +80,44 @@ class LLMClient:
         self.max_retries = max_retries
         self._sleep = sleep
         self.retry_base_s = retry_base_s
+        self.usage = {"tokens_in": 0, "tokens_out": 0}
+        self.usage_available_calls = 0
+        self.usage_unavailable_calls = 0
+        self.last_usage = {"tokens_in": 0, "tokens_out": 0, "available": False}
+
+    @staticmethod
+    def _usage_values(usage: Any) -> tuple[int, int] | None:
+        """Read provider-reported usage; never infer it from prompt or completion text."""
+        if usage is None:
+            return None
+        if isinstance(usage, Mapping):
+            prompt = usage.get("prompt_tokens")
+            completion = usage.get("completion_tokens")
+        else:
+            prompt = getattr(usage, "prompt_tokens", None)
+            completion = getattr(usage, "completion_tokens", None)
+        if prompt is None or completion is None:
+            return None
+        try:
+            prompt, completion = int(prompt), int(completion)
+        except (TypeError, ValueError):
+            return None
+        if prompt < 0 or completion < 0:
+            return None
+        return prompt, completion
+
+    def _record_usage(self, usage: Any) -> tuple[int, int, bool]:
+        values = self._usage_values(usage)
+        if values is None:
+            self.usage_unavailable_calls += 1
+            self.last_usage = {"tokens_in": 0, "tokens_out": 0, "available": False}
+            return 0, 0, False
+        tokens_in, tokens_out = values
+        self.usage["tokens_in"] += tokens_in
+        self.usage["tokens_out"] += tokens_out
+        self.usage_available_calls += 1
+        self.last_usage = {"tokens_in": tokens_in, "tokens_out": tokens_out, "available": True}
+        return tokens_in, tokens_out, True
 
     @staticmethod
     def _retry_after(error: openai.RateLimitError) -> float | None:
@@ -114,11 +155,12 @@ class LLMClient:
         tools: list[dict[str, Any]] | None = None,
         stream: bool = True,
         on_token: Callable[[str], None] | None = None,
+        temperature: float | None = None,
     ) -> Reply:
         """Send a chat request and optionally deliver text chunks as they arrive."""
         started = time.perf_counter()
         params: dict[str, Any] = {"messages": messages}
-        params["temperature"] = self.temperature
+        params["temperature"] = self.temperature if temperature is None else temperature
         if tools:
             params["tools"] = tools
         reply = Reply(streamed=stream, model=self.model)
@@ -130,11 +172,17 @@ class LLMClient:
                                                      tc.function.arguments)
                                 for tc in (message.tool_calls or [])]
             reply.model = getattr(response, "model", None) or self.model
+            reply.tokens_in, reply.tokens_out, reply.usage_available = self._record_usage(
+                getattr(response, "usage", None)
+            )
         else:
             tool_parts: dict[int, dict[str, str]] = {}
             text_parts: list[str] = []
-            stream_response = self._call(stream=True, **params)
+            stream_response = self._call(stream=True, stream_options={"include_usage": True}, **params)
+            usage = None
             for chunk in stream_response:
+                if getattr(chunk, "usage", None) is not None:
+                    usage = chunk.usage
                 if not chunk.choices:
                     continue
                 delta = chunk.choices[0].delta
@@ -158,6 +206,7 @@ class LLMClient:
             reply.content = "".join(text_parts)
             reply.tool_calls = [_normalize_tool_call(p["id"], p["name"], p["arguments"])
                                 for _, p in sorted(tool_parts.items())]
+            reply.tokens_in, reply.tokens_out, reply.usage_available = self._record_usage(usage)
         reply.latency_ms = int((time.perf_counter() - started) * 1000)
         return reply
 

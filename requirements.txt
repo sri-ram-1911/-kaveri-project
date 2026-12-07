@@ -9,3 +9,4 @@ pypdf
 sentence-transformers
 faiss-cpu
 chromadb
+langfuse>=3.0,<6.0

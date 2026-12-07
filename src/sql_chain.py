@@ -8,10 +8,12 @@ earlier question and the SQL that answered it, so "And in 2023?" is read as
 from __future__ import annotations
 
 import json
+import inspect as pyinspect
 import re
 from datetime import date, timedelta
 
 from langchain_core.chat_history import InMemoryChatMessageHistory
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
@@ -30,6 +32,56 @@ FOLLOW_UP = ("Earlier questions in this conversation are above, each with the SQ
              "replace only the old date range with the newly requested year. Before answering, "
              "compare the new SQL with the previous SQL and verify that every unchanged filter "
              "is still applied.")
+
+
+class _UsageHandler(BaseCallbackHandler):
+    """Collect provider usage metadata from SQL chain model responses."""
+
+    def __init__(self):
+        self.tokens_in = 0
+        self.tokens_out = 0
+        self.responses = 0
+        self.responses_with_usage = 0
+
+    def on_llm_end(self, response, **kwargs):
+        self.responses += 1
+        candidates = []
+        for group in getattr(response, "generations", []) or []:
+            for generation in group or []:
+                message = getattr(generation, "message", None)
+                if message is not None:
+                    candidates.append(getattr(message, "usage_metadata", None))
+                    metadata = getattr(message, "response_metadata", {}) or {}
+                    candidates.append(metadata.get("token_usage") or metadata.get("usage"))
+        llm_output = getattr(response, "llm_output", None) or {}
+        candidates.append(llm_output.get("token_usage") or llm_output.get("usage"))
+        for usage in candidates:
+            if not usage:
+                continue
+            if isinstance(usage, dict):
+                tokens_in = usage.get("input_tokens", usage.get("prompt_tokens"))
+                tokens_out = usage.get("output_tokens", usage.get("completion_tokens"))
+            else:
+                tokens_in = getattr(usage, "input_tokens", getattr(usage, "prompt_tokens", None))
+                tokens_out = getattr(usage, "output_tokens", getattr(usage, "completion_tokens", None))
+            if tokens_in is None or tokens_out is None:
+                continue
+            try:
+                tokens_in, tokens_out = int(tokens_in), int(tokens_out)
+            except (TypeError, ValueError):
+                continue
+            if tokens_in < 0 or tokens_out < 0:
+                continue
+            self.tokens_in += tokens_in
+            self.tokens_out += tokens_out
+            self.responses_with_usage += 1
+            return
+
+    def summary(self):
+        return {"tokens_in": self.tokens_in, "tokens_out": self.tokens_out,
+                "usage_responses": self.responses_with_usage,
+                "usage_unavailable_responses": self.responses - self.responses_with_usage,
+                "usage_complete": self.responses == self.responses_with_usage}
 
 
 def _where_predicates(sql: str) -> list[str]:
@@ -209,6 +261,24 @@ class SqlChain:
             ("human", "{question}"),
         ])
         self.chain = self.prompt | self.llm | StrOutputParser()
+        self.last_usage = {"tokens_in": 0, "tokens_out": 0, "usage_responses": 0,
+                           "usage_unavailable_responses": 0, "usage_complete": True}
+        self._usage_handler = _UsageHandler()
+
+    def _invoke(self, inputs: dict) -> str:
+        """Invoke the runnable with a token callback when its signature supports config."""
+        try:
+            parameters = pyinspect.signature(self.chain.invoke).parameters.values()
+            supports_config = any(p.name == "config" or p.kind == pyinspect.Parameter.VAR_KEYWORD
+                                  for p in parameters)
+        except (TypeError, ValueError):
+            supports_config = True
+        try:
+            if supports_config:
+                return self.chain.invoke(inputs, config={"callbacks": [self._usage_handler]})
+            return self.chain.invoke(inputs)
+        finally:
+            self.last_usage = self._usage_handler.summary()
 
     def _tables(self, question: str) -> list[str]:
         tables = set(schema_index.tables_for(question))
@@ -219,12 +289,13 @@ class SqlChain:
         return sorted(tables)
 
     def ask(self, question: str) -> dict:
+        self._usage_handler = _UsageHandler()
         tables = self._tables(question)
         # The schema text is passed as a variable, never parsed as a template: its braces stay literal.
         system = _read("nl2sql_system.md").replace("{schema}", schema_for(tables)) + "\n\n" + FOLLOW_UP
         inputs = {"system": system, "examples": _few_shot(), "history": self.history.messages,
                   "question": question}
-        sql = str(parse_json(self.chain.invoke(inputs)).get("sql", "")).strip().rstrip(";")
+        sql = str(parse_json(self._invoke(inputs)).get("sql", "")).strip().rstrip(";")
         previous_sql = next((str(parse_json(m.content).get("sql", ""))
                              for m in reversed(self.history.messages)
                              if isinstance(m, AIMessage) and m.content), "")
@@ -250,7 +321,7 @@ class SqlChain:
                                   "Correct it according to the conversation history. "
                                   "The previous candidate is invalid because: "
                                   + " ".join(feedback) + ' Return only JSON: {"sql": "..."}')
-            sql = str(parse_json(self.chain.invoke(inputs)).get("sql", "")).strip().rstrip(";")
+            sql = str(parse_json(self._invoke(inputs)).get("sql", "")).strip().rstrip(";")
         try:
             cols, rows = run_select(sql)
         except ValueError:              # check_sql refused it: never 'repair' that
@@ -260,7 +331,7 @@ class SqlChain:
             inputs["question"] = (f"{question}\n\nYour query was: {sql}\nIt failed with: {error}\n"
                                   "Join through the tables the columns belong to, and reply with the "
                                   'corrected query as JSON: {"sql": "..."}')
-            sql = str(parse_json(self.chain.invoke(inputs)).get("sql", "")).strip().rstrip(";")
+            sql = str(parse_json(self._invoke(inputs)).get("sql", "")).strip().rstrip(";")
             _validate_product_revenue(question, sql)
             cols, rows = run_select(sql)
         # A single-row winner query often includes both the winning name and its
@@ -269,6 +340,7 @@ class SqlChain:
         self.history.add_user_message(question)
         answer = str(value) if value is not None else "No matching rows."
         self.history.add_ai_message(json.dumps({"sql": sql, "answer_value": value}, default=str))
+        self.last_usage = self._usage_handler.summary()
         return {"question": question, "sql": sql, "tables": tables, "answer_value": value,
                 "answer": answer, "columns": cols, "result_rows": rows,
                 "database": engine.url.database if engine.dialect.name == "sqlite" else engine.dialect.name}
