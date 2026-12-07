@@ -516,11 +516,12 @@ class Runner:
         from src.sql_chain import SqlChain
         chain = SqlChain()
         questions = case.get("turns") or [case["question"]]
-        turns, usage_in, usage_out, usage_missing = [], 0, 0, 0
+        turns, repairs, usage_in, usage_out, usage_missing = [], [], 0, 0, 0
         try:
             for question in questions:
                 response = chain.ask(question)
                 turns.append(response)
+                repairs.extend({"turn": len(turns), **item} for item in chain.last_repairs)
                 token_usage = chain.last_usage
                 usage_in += int(token_usage.get("tokens_in", 0))
                 usage_out += int(token_usage.get("tokens_out", 0))
@@ -532,6 +533,7 @@ class Runner:
             usage_missing += int(token_usage.get("usage_unavailable_responses", 0))
             return {
                 "output": {"turns": turns, "error": _safe_error(error)},
+                "sql_repairs": repairs,
                 "sql": [row.get("sql") for row in turns] if len(questions) > 1 else (turns[0].get("sql") if turns else None),
                 "answer_value": [row.get("answer_value") for row in turns] if len(questions) > 1 else None,
                 "correct": False, "grounded": None, "usage": (usage_in, usage_out, usage_missing == 0),
@@ -549,6 +551,7 @@ class Runner:
             "usage": (usage_in, usage_out, usage_missing == 0),
             "execution_status": "passed" if correct else "failed",
             "failure_categories": [] if correct else ["sql_answer_mismatch"],
+            "sql_repairs": repairs,
         }
 
     def _rag(self, case: dict) -> dict:
@@ -558,6 +561,7 @@ class Runner:
         before = dict(self.client.usage)
         missing_before = self.client.usage_unavailable_calls
         output = self._docs.query(case["question"])
+        answer_method = getattr(self._docs, "last_answer_method", "model")
         retrieved = set(output.get("retrieved") or [])
         cited = set(output.get("citations") or [])
         answer = str(output.get("answer") or "")
@@ -589,7 +593,8 @@ class Runner:
         usage_in = self.client.usage["tokens_in"] - before["tokens_in"]
         usage_out = self.client.usage["tokens_out"] - before["tokens_out"]
         usage_complete = self.client.usage_unavailable_calls == missing_before
-        return {"output": output, "correct": correct, "grounded": grounded,
+        return {"output": output, "rag_answer_method": answer_method,
+                "correct": correct, "grounded": grounded,
                 "retrieval_correct": retrieval_correct, "usage": (usage_in, usage_out, usage_complete),
                 "execution_status": "passed" if correct else "failed",
                 "failure_categories": failure_categories}
@@ -718,6 +723,12 @@ def results_table(results: dict) -> str:
     return "\n".join(lines)
 
 
+def latest_case_timestamp(results: dict) -> str:
+    timestamps = [row.get("trace", {}).get("created_at") for row in results.get("cases", [])
+                  if isinstance(row.get("trace"), dict) and row["trace"].get("created_at")]
+    return max(timestamps) if timestamps else results.get("updated_at") or results.get("run_at", "unknown")
+
+
 def _short_output(row: dict, limit: int = 420) -> str:
     payload = {}
     if row.get("part") == "agent":
@@ -744,7 +755,7 @@ def generate_report(results: dict, cases: list[dict], trace_status: dict) -> str
     done_ids = {row["id"] for row in results.get("cases", [])}
     missing = sorted(case["id"] for case in cases if case["id"] not in done_ids)
     model = results.get("model") or "unknown"
-    run_at = results.get("run_at") or "unknown"
+    run_at = latest_case_timestamp(results)
     overall = metrics["overall"]
     rows = results.get("cases", [])
     failures = [row for row in rows if row.get("execution_status") != "passed"]
@@ -894,6 +905,66 @@ Trace records present: {metrics['trace_count']}; unique IDs: {metrics['unique_tr
 """
 
 
+def improvement_comparison(baseline: dict, improved: dict) -> str:
+    """Render before/after metrics only from persisted result sets."""
+    before = baseline.get("metrics") or calculate_metrics(baseline)
+    after = improved.get("metrics") or calculate_metrics(improved)
+
+    def fmt(value, suffix=""):
+        return "-" if value is None else f"{value}{suffix}"
+
+    lines = [
+        "## Baseline comparison",
+        "",
+        f"Baseline run: `{baseline.get('run_at', 'unknown')}`; improvement results last updated: "
+        f"`{latest_case_timestamp(improved)}`.",
+        "",
+        "| part | metric | baseline | improvement | change |",
+        "|---|---|---:|---:|---:|",
+    ]
+    for part in ("overall", *REQUIRED_PARTS):
+        left = before["overall"] if part == "overall" else before["by_part"][part]
+        right = after["overall"] if part == "overall" else after["by_part"][part]
+        for key, label, suffix in (
+            ("accuracy_pct", "correctness", "%"),
+            ("groundedness_pct", "groundedness", "%"),
+            ("avg_latency_ms", "avg latency ms", ""),
+            ("p95_latency_ms", "p95 latency ms", ""),
+            ("tokens_in", "input tokens", ""),
+            ("tokens_out", "output tokens", ""),
+            ("total_cost_usd", "total cost USD", ""),
+        ):
+            old, new = left.get(key), right.get(key)
+            delta = round(new - old, 1) if isinstance(old, (int, float)) and isinstance(new, (int, float)) else None
+            lines.append(f"| {part} | {label} | {fmt(old, suffix)} | {fmt(new, suffix)} | {fmt(delta, suffix)} |")
+    lines.extend([
+        "",
+        "### Research tool and judge comparison",
+        "",
+        f"Tool-call success: baseline {before['overall']['successful_tool_calls']}/"
+        f"{before['overall']['tool_calls']} ({fmt(before['overall']['tool_call_success_pct'], '%')}); "
+        f"improvement {after['overall']['successful_tool_calls']}/{after['overall']['tool_calls']} "
+        f"({fmt(after['overall']['tool_call_success_pct'], '%')}).",
+        f"LLM judge PASS: baseline {before['overall']['judge_passes']}/"
+        f"{before['overall']['judge_measured']}; improvement {after['overall']['judge_passes']}/"
+        f"{after['overall']['judge_measured']}.",
+        "",
+        f"Trace integrity: baseline {before['trace_count']} records / {before['unique_trace_count']} unique IDs; "
+        f"improvement {after['trace_count']} records / {after['unique_trace_count']} unique IDs.",
+        "",
+        "### Improvement failures",
+        "",
+    ])
+    failures = [row for row in improved.get("cases", []) if row.get("correct") is not True]
+    if not failures:
+        lines.append("No failed cases.")
+    else:
+        for row in failures:
+            causes = ", ".join(row.get("failure_categories", [])) or row.get("execution_status", "unknown")
+            lines.append(f"- `{row['id']}` ({row['part']}): {causes}.")
+    return "\n".join(lines)
+
+
 def _load_json(path: Path, default: dict) -> dict:
     if not path.exists():
         return default
@@ -905,7 +976,8 @@ def _load_json(path: Path, default: dict) -> dict:
 
 
 def run(parts: list[str], out_path: str | Path, *, resume: bool = True,
-        rerun: bool = False, retry_failed: bool = False, env_file: str | Path | None = None) -> dict:
+        rerun: bool = False, retry_failed: bool = False, env_file: str | Path | None = None,
+        report_path: str | Path | None = None, baseline_path: str | Path | None = None) -> dict:
     if env_file:
         load_dotenv(dotenv_path=Path(env_file), override=False)
     unknown_parts = set(parts) - set(REQUIRED_PARTS)
@@ -972,7 +1044,8 @@ def run(parts: list[str], out_path: str | Path, *, resume: bool = True,
             "execution_status": status,
             "failure_categories": outcome.get("failure_categories", []),
         }
-        for optional in ("sql", "answer_value", "retrieval_correct", "judge", "required_tools_found",
+        for optional in ("sql", "sql_repairs", "answer_value", "retrieval_correct", "rag_answer_method",
+                         "judge", "required_tools_found",
                          "missing_required_tools", "cited_urls", "tool_urls", "tool_results",
                          "report_word_count", "required_report_words"):
             if optional in outcome:
@@ -1002,9 +1075,14 @@ def run(parts: list[str], out_path: str | Path, *, resume: bool = True,
     results["metrics"] = calculate_metrics(results)
     validate_result_set(results, cases, require_complete=set(parts) == set(REQUIRED_PARTS))
     atomic_write_json(out_path, results)
-    if out_path.resolve() == (HERE / "results.json").resolve():
-        (HERE / "report.md").write_text(generate_report(results, cases, results.get("tracing", trace_status)),
-                                        encoding="utf-8")
+    if report_path is None and out_path.resolve() == (HERE / "results.json").resolve():
+        report_path = HERE / "report.md"
+    if report_path is not None:
+        report = generate_report(results, cases, results.get("tracing", trace_status))
+        if baseline_path is not None:
+            baseline = _load_json(Path(baseline_path), {})
+            report += "\n\n" + improvement_comparison(baseline, results) + "\n"
+        Path(report_path).write_text(report, encoding="utf-8")
     return results
 
 
@@ -1012,6 +1090,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--parts", default="sql,rag,agent", help="comma-separated SQL/RAG/agent parts")
     parser.add_argument("--out", default=str(HERE / "results.json"), help="JSON results destination")
+    parser.add_argument("--report", help="optional Markdown report destination")
+    parser.add_argument("--baseline", help="baseline results JSON to compare in the report")
     parser.add_argument("--env-file", help="dotenv file to load; process environment takes precedence")
     parser.add_argument("--resume", action="store_true", help="preserve existing results and execute missing cases")
     parser.add_argument("--rerun", action="store_true", help="explicitly replace results for selected parts")
@@ -1034,8 +1114,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Validated {len(cases)} cases and all SQL gold queries against the read-only database.")
         return 0
     parts = [part.strip() for part in args.parts.split(",") if part.strip()]
+    if args.baseline and not args.report:
+        parser.error("--baseline requires --report")
     document = run(parts, args.out, resume=args.resume or not args.rerun,
-                   rerun=args.rerun, retry_failed=args.retry_failed, env_file=None)
+                   rerun=args.rerun, retry_failed=args.retry_failed, env_file=None,
+                   report_path=args.report, baseline_path=args.baseline)
     print(results_table(document))
     return 0
 

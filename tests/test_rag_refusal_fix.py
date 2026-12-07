@@ -15,6 +15,20 @@ def test_page_qualified_citations_normalize_only_to_retrieved_sources():
     ) == ["Leave_Policy.pdf"]
 
 
+def test_default_policy_retrieval_uses_focused_top_three_context():
+    assert rag.TOP_K == 3
+    assert PolicyRetriever().k == 3
+
+
+def test_grounded_prompt_requires_exact_topic_and_direct_supported_answer():
+    prompt = rag.PROMPT.read_text(encoding="utf-8")
+
+    assert "Do not substitute a related topic" in prompt
+    assert "answer directly in one to three concise sentences" in prompt
+    assert "Preserve every requested number and its unit exactly" in prompt
+    assert "Cite only the exact filename" in prompt
+
+
 def test_rag_answer_accepts_filename_and_page_citation(monkeypatch):
     monkeypatch.setattr(PolicyRetriever, "invoke", lambda self, question: [Document(
         page_content="Employees receive 8 days of paid sick leave per calendar year.",

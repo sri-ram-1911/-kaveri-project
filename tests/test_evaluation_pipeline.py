@@ -228,6 +228,29 @@ def test_report_table_is_generated_from_metrics_not_hand_entered():
     assert "## Langfuse and trace verification" in report
 
 
+def test_improvement_comparison_uses_persisted_baseline_and_new_metrics():
+    before = {"cases": [{"id": "a", "part": "agent", "category": "research",
+                         "correct": False, "grounded": None, "latency_ms": 50,
+                         "tokens_in": 10, "tokens_out": 4, "cost_usd": 0.0,
+                         "trace_id": "local-before", "execution_status": "error"}],
+              "run_at": "baseline-time"}
+    after = {"cases": [{"id": "a", "part": "agent", "category": "research",
+                        "correct": True, "grounded": True, "latency_ms": 30,
+                        "tokens_in": 12, "tokens_out": 5, "cost_usd": 0.0,
+                        "trace_id": "local-after", "execution_status": "passed",
+                        "trace": {"created_at": "latest-case-time"}}],
+             "run_at": "improvement-time", "updated_at": "latest-case-time"}
+    before["metrics"] = evaluation.calculate_metrics(before)
+    after["metrics"] = evaluation.calculate_metrics(after)
+
+    comparison = evaluation.improvement_comparison(before, after)
+
+    assert "baseline-time" in comparison and "latest-case-time" in comparison
+    assert "| agent | correctness | 0.0% | 100.0% | 100.0% |" in comparison
+    assert "| agent | avg latency ms | 50.0 | 30.0 | -20.0 |" in comparison
+    assert "local-before" not in comparison  # IDs are summarized as counts, not invented examples.
+
+
 def test_agent_report_word_count_excludes_sources_section():
     from eval.eval_runner import _report_word_count
 
