@@ -34,6 +34,13 @@ FOLLOW_UP = ("Earlier questions in this conversation are above, each with the SQ
              "is still applied.")
 
 
+def _format_answer_value(value) -> str:
+    """Serialize structured SQL values as JSON text, preserving scalar answers."""
+    if isinstance(value, (list, dict)):
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    return str(value) if value is not None else "No matching rows."
+
+
 class _UsageHandler(BaseCallbackHandler):
     """Collect provider usage metadata from SQL chain model responses."""
 
@@ -291,6 +298,70 @@ def _answer_value(question: str, columns: list[str], rows: list[list]) :
     return rows
 
 
+_MONTHS = {
+    "january": 1, "february": 2, "march": 3, "april": 4, "may": 5, "june": 6,
+    "july": 7, "august": 8, "september": 9, "october": 10, "november": 11, "december": 12,
+}
+
+
+def _validate_date_scope(question: str, sql: str, is_followup: bool) -> None:
+    """Reject hallucinated year/date filters or full-year ranges when a month was asked."""
+    if is_followup:
+        return
+    q = question.casefold()
+    has_explicit_time = bool(
+        re.search(r"\b(?:19|20)\d{2}\b", q)
+        or re.search(r"\b(" + "|".join(_MONTHS) + r")\b", q)
+        or re.search(r"\b(quarter|month|year|last|recent|before|after|since|between|date)\b", q)
+    )
+    if not has_explicit_time and re.search(r"\border_date\b", sql, re.I):
+        raise ValueError("The question did not specify a year or date range; remove the order_date filter")
+    month_match = re.search(r"\b(" + "|".join(_MONTHS) + r")\s+((?:19|20)\d{2})\b", q)
+    if month_match:
+        month_num = _MONTHS[month_match.group(1)]
+        year_num = int(month_match.group(2))
+        start = date(year_num, month_num, 1)
+        end = date(year_num + 1, 1, 1) if month_num == 12 else date(year_num, month_num + 1, 1)
+        date_range = _date_range(_where_predicates(sql))
+        if date_range is not None and date_range != (start.isoformat(), end.isoformat()):
+            raise ValueError(
+                f"The question asked for {month_match.group(1).title()} {year_num} only; "
+                f"use order_date >= '{start.isoformat()}' AND order_date < '{end.isoformat()}'"
+            )
+
+
+def _repair_unrequested_date_filter(question: str, sql: str, is_followup: bool) -> tuple[str, dict | None]:
+    """Remove hallucinated order_date predicates when no year or date range was asked."""
+    if is_followup:
+        return sql, None
+    q = question.casefold()
+    has_explicit_time = bool(
+        re.search(r"\b(?:19|20)\d{2}\b", q)
+        or re.search(r"\b(" + "|".join(_MONTHS) + r")\b", q)
+        or re.search(r"\b(quarter|month|year|last|recent|before|after|since|between|date)\b", q)
+    )
+    if has_explicit_time:
+        return sql, None
+    match = re.search(
+        r"\bWHERE\b(.*?)(?=\bGROUP\s+BY\b|\bORDER\s+BY\b|\bLIMIT\b|$)",
+        sql, flags=re.I | re.S,
+    )
+    if not match or re.search(r"\bSELECT\b", match.group(1), re.I):
+        return sql, None
+    predicates = _where_predicates(sql)
+    kept = [p for p in predicates if not re.search(r"\border_date\b", p, re.I)]
+    if len(kept) == len(predicates):
+        return sql, None
+    prefix = sql[:match.start()].rstrip()
+    suffix = sql[match.end():].lstrip()
+    if kept:
+        where_text = " WHERE " + " AND ".join(kept)
+        repaired = f"{prefix}{where_text}" + (f" {suffix}" if suffix else "")
+    else:
+        repaired = f"{prefix}" + (f" {suffix}" if suffix else "")
+    return repaired, {"rule": "remove_unrequested_date_filter", "removed": len(predicates) - len(kept)}
+
+
 def _validate_product_revenue(question: str, sql: str) -> None:
     """Reject product-revenue SQL that violates the business definition."""
     asks_product_revenue = (re.search(r"\bproduct\b", question, re.I)
@@ -316,14 +387,21 @@ def _repair_product_revenue_aggregate(question: str, sql: str) -> tuple[str, dic
         if alias.casefold() not in reserved and alias.casefold() != "as":
             aliases.append(alias)
     if aliases:
-        alias_expr = "(?:" + "|".join(re.escape(alias) for alias in aliases) + ")"
-        quantity_expr = rf"{alias_expr}\s*\.\s*quantity"
+        alias_group = "(" + "|".join(re.escape(alias) for alias in aliases) + ")"
+        prefix_expr = rf"(?:{alias_group}\s*\.\s*)?"
+        price_expr = rf"(?:\s*\*\s*(?:(?:{alias_group})\s*\.\s*)?unit_price)?"
     else:
-        quantity_expr = r"quantity"
+        prefix_expr = r"()?"
+        price_expr = r"(?:\s*\*\s*unit_price)?"
+    quantity_expr = rf"{prefix_expr}quantity{price_expr}"
     pattern = re.compile(rf"\bSUM\s*\(\s*{quantity_expr}\s*\)", re.I)
-    repaired, count = pattern.subn(
-        lambda match: re.sub(r"\bquantity\b", "line_total", match.group(0), flags=re.I), sql
-    )
+
+    def _replace(match: re.Match) -> str:
+        alias = match.group(1)
+        replacement = f"{alias}.line_total" if alias else "line_total"
+        return f"SUM({replacement})"
+
+    repaired, count = pattern.subn(_replace, sql)
     if not count:
         return sql, None
     return repaired, {"rule": "product_revenue_uses_line_total", "replacements": count}
@@ -415,12 +493,16 @@ class SqlChain:
             sql, repair = _repair_product_revenue_aggregate(question, sql)
             if repair:
                 self.last_repairs.append(repair)
+            sql, repair = _repair_unrequested_date_filter(question, sql, bool(previous_sql))
+            if repair:
+                self.last_repairs.append(repair)
             if previous_sql:
                 sql, repair = _repair_prior_country_filter(previous_sql, sql, question)
                 if repair:
                     self.last_repairs.append(repair)
             semantic_error = None
             try:
+                _validate_date_scope(question, sql, bool(previous_sql))
                 _validate_product_revenue(question, sql)
             except ValueError as exc:
                 semantic_error = str(exc)
@@ -433,7 +515,10 @@ class SqlChain:
                 raise ValueError("Follow-up SQL omitted unchanged prior filters: " + "; ".join(missing))
             feedback = []
             if semantic_error:
-                feedback.append(semantic_error + ". The SQL must use SUM(order_items.line_total) and orders.status <> 'cancelled'.")
+                if "order_items.line_total" in semantic_error or "cancelled" in semantic_error:
+                    feedback.append(semantic_error + ". The SQL must use SUM(order_items.line_total) and orders.status <> 'cancelled'.")
+                else:
+                    feedback.append(semantic_error + ".")
             if missing:
                 feedback.append("Preserve these unchanged WHERE predicates exactly: " + json.dumps(missing))
             inputs["question"] = (f"{question}\n\nYour previous candidate SQL was: {sql}\n"
@@ -460,7 +545,7 @@ class SqlChain:
         # aggregate. Return the entity in column one, as the SQL assistant does.
         value = _answer_value(question, cols, rows)
         self.history.add_user_message(question)
-        answer = str(value) if value is not None else "No matching rows."
+        answer = _format_answer_value(value)
         self.history.add_ai_message(json.dumps({"sql": sql, "answer_value": value}, default=str))
         self.last_usage = self._usage_handler.summary()
         return {"question": question, "sql": sql, "tables": tables, "answer_value": value,
