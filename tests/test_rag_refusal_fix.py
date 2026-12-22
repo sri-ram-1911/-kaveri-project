@@ -26,7 +26,30 @@ def test_grounded_prompt_requires_exact_topic_and_direct_supported_answer():
     assert "Do not substitute a related topic" in prompt
     assert "answer directly in one to three concise sentences" in prompt
     assert "Preserve every requested number and its unit exactly" in prompt
+    assert "write quantities with numeric digits" in prompt
     assert "Cite only the exact filename" in prompt
+
+
+@pytest.mark.parametrize(("answer", "expected"), [
+    ("more than two consecutive days", "more than 2 consecutive days"),
+    ("within three months", "within 3 months"),
+    ("shorter than eight hours", "shorter than 8 hours"),
+])
+def test_policy_numeric_quantities_use_digits_for_assignment_scoring(answer, expected):
+    assert rag._numeric_quantities_as_digits(answer) == expected
+
+
+def test_answer_days_uses_the_requested_day_quantity_not_a_later_deadline():
+    question = "How many working days of paternity leave are provided, and when must they be taken?"
+    answer = "Paternity leave is 5 working days, to be taken within 3 months of the birth."
+    assert rag._answer_days_for_question(question, answer, 3) == 5
+
+
+def test_answer_days_is_null_when_question_does_not_ask_for_a_day_count():
+    assert rag._answer_days_for_question(
+        "When is a medical certificate required for sick leave?",
+        "A medical certificate is needed after 2 consecutive days.", 2,
+    ) is None
 
 
 def test_rag_answer_accepts_filename_and_page_citation(monkeypatch):
@@ -86,7 +109,7 @@ def test_document_assistant_retries_a_malformed_json_reply_and_preserves_retriev
 
     assert len(client.calls) == 2
     assert result == {"answer": "Annual leave is 20 working days.",
-                      "citations": ["Leave_Policy.pdf"], "answer_days": 20,
+                      "citations": ["Leave_Policy.pdf"], "answer_days": None,
                       "refused": False, "retrieved": ["Leave_Policy.pdf"]}
 
 

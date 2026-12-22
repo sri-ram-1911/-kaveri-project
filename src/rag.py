@@ -250,6 +250,43 @@ def _numeric_facts(text: str) -> set[float]:
     return found
 
 
+_NUMBER_WORD_PATTERN = "|".join(sorted(_WORD_NUMBERS, key=len, reverse=True))
+_NUMBER_WITH_UNIT_RE = re.compile(
+    rf"(?P<number>\b(?:{_NUMBER_WORD_PATTERN})(?:[- ]+(?:{_NUMBER_WORD_PATTERN}))?\b)"
+    r"(?=\s+(?:(?:consecutive|working|paid|calendar|business)\s+)*"
+    r"(?:days?|weeks?|months?|years?|hours?|minutes?|seconds?|employees?|customers?|"
+    r"orders?|products?|units?|percent(?:age)?|rupees?|dollars?)\b)",
+    re.I,
+)
+
+
+def _numeric_quantities_as_digits(text: str) -> str:
+    """Render written-out quantities numerically for the assignment's answer checker."""
+    def replace(match: re.Match[str]) -> str:
+        words = re.findall(r"[a-z]+", match.group("number").casefold())
+        return str(sum(_WORD_NUMBERS[word] for word in words))
+
+    return _NUMBER_WITH_UNIT_RE.sub(replace, text)
+
+
+def _answer_days_for_question(question: str, answer: str, model_value: object) -> int | None:
+    """Keep answer_days tied to the day quantity the question actually asks for."""
+    asks_how_many_days = re.search(r"\bhow many\b[^?]*\bdays?\b", question, re.I)
+    asks_how_far_ahead = re.search(r"\bhow far ahead\b", question, re.I)
+    if not (asks_how_many_days or asks_how_far_ahead):
+        return None
+    match = re.search(
+        r"\b(\d[\d,]*)\s+(?:(?:working|paid|calendar|consecutive|business)\s+)?days?\b",
+        answer, re.I,
+    )
+    if match:
+        return int(match.group(1).replace(",", ""))
+    try:
+        return int(model_value) if model_value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
 def _terms(text: str) -> set[str]:
     terms = set(re.findall(r"[a-z0-9]+", text.casefold()))
     # Small morphology normalization handles common policy forms without an
@@ -469,5 +506,7 @@ class DocAssistant:
                 days = int(days)
             except (ValueError, TypeError):
                 days = None
-        return {"answer": str(out.get("answer", "")), "citations": citations, "answer_days": days,
+        answer = _numeric_quantities_as_digits(str(out.get("answer", "")))
+        days = _answer_days_for_question(question, answer, days)
+        return {"answer": answer, "citations": citations, "answer_days": days,
                 "refused": False, "retrieved": sorted(retrieved)}

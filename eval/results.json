@@ -1700,19 +1700,19 @@
       },
       "correct": true,
       "grounded": true,
-      "latency_ms": 12719,
-      "tokens_in": 1545,
-      "tokens_out": 66,
+      "latency_ms": 28877,
+      "tokens_in": 1591,
+      "tokens_out": 77,
       "usage_complete": true,
       "cost_usd": 0.0,
-      "trace_id": "674fbcba2cbacd80927566774caddb09",
+      "trace_id": "local-ff124885c12a4cd7af57bd16d9911f07",
       "trace": {
-        "trace_id": "674fbcba2cbacd80927566774caddb09",
-        "kind": "langfuse",
+        "trace_id": "local-ff124885c12a4cd7af57bd16d9911f07",
+        "kind": "local",
         "name": "rag-07",
         "input": "When is a medical certificate required for sick leave?",
         "output": {
-          "answer": "A medical certificate is needed for sick leave of more than two consecutive days.",
+          "answer": "A medical certificate is needed for sick leave of more than 2 consecutive days.",
           "citations": [
             "Leave_Policy.pdf"
           ],
@@ -1723,12 +1723,12 @@
             "Leave_Policy.pdf"
           ]
         },
-        "status": "sdk_observation_created_delivery_unverified",
-        "latency_ms": 12719,
-        "created_at": "2026-12-22T07:35:38+00:00"
+        "status": "local_recorded",
+        "latency_ms": 28877,
+        "created_at": "2026-12-22T09:53:06+00:00"
       },
       "output": {
-        "answer": "A medical certificate is needed for sick leave of more than two consecutive days.",
+        "answer": "A medical certificate is needed for sick leave of more than 2 consecutive days.",
         "citations": [
           "Leave_Policy.pdf"
         ],
@@ -1742,7 +1742,7 @@
       "execution_status": "passed",
       "failure_categories": [],
       "retrieval_correct": true,
-      "rag_answer_method": "model"
+      "rag_answer_method": "extractive_fallback"
     },
     {
       "id": "rag-08",
@@ -1827,39 +1827,39 @@
       },
       "correct": true,
       "grounded": true,
-      "latency_ms": 8082,
-      "tokens_in": 1608,
+      "latency_ms": 8034,
+      "tokens_in": 1646,
       "tokens_out": 94,
       "usage_complete": true,
       "cost_usd": 0.0,
-      "trace_id": "8e004588ae249dda7a723c399ffa6193",
+      "trace_id": "local-58214df432e54ebb8ef93805c1a9cdc9",
       "trace": {
-        "trace_id": "8e004588ae249dda7a723c399ffa6193",
-        "kind": "langfuse",
+        "trace_id": "local-58214df432e54ebb8ef93805c1a9cdc9",
+        "kind": "local",
         "name": "rag-09",
         "input": "How many working days of paternity leave are provided, and when must they be taken?",
         "output": {
-          "answer": "Paternity leave is 5 working days, to be taken within three months of the birth. Annual leave Every permanent employee is entitled to 20 working days of paid annual leave in each calendar year.",
+          "answer": "Paternity leave is 5 working days, to be taken within 3 months of the birth. Annual leave Every permanent employee is entitled to 20 working days of paid annual leave in each calendar year.",
           "citations": [
             "Leave_Policy.pdf"
           ],
-          "answer_days": 3,
+          "answer_days": 5,
           "refused": false,
           "retrieved": [
             "Exit_Policy.pdf",
             "Leave_Policy.pdf"
           ]
         },
-        "status": "sdk_observation_created_delivery_unverified",
-        "latency_ms": 8082,
-        "created_at": "2026-12-22T07:35:52+00:00"
+        "status": "local_recorded",
+        "latency_ms": 8034,
+        "created_at": "2026-12-22T09:53:14+00:00"
       },
       "output": {
-        "answer": "Paternity leave is 5 working days, to be taken within three months of the birth. Annual leave Every permanent employee is entitled to 20 working days of paid annual leave in each calendar year.",
+        "answer": "Paternity leave is 5 working days, to be taken within 3 months of the birth. Annual leave Every permanent employee is entitled to 20 working days of paid annual leave in each calendar year.",
         "citations": [
           "Leave_Policy.pdf"
         ],
-        "answer_days": 3,
+        "answer_days": 5,
         "refused": false,
         "retrieved": [
           "Exit_Policy.pdf",
@@ -2025,39 +2025,39 @@
       },
       "correct": true,
       "grounded": true,
-      "latency_ms": 7708,
-      "tokens_in": 645,
-      "tokens_out": 64,
+      "latency_ms": 4265,
+      "tokens_in": 664,
+      "tokens_out": 63,
       "usage_complete": true,
       "cost_usd": 0.0,
-      "trace_id": "ae5a314bf018deaa4bf54804bcf320ee",
+      "trace_id": "local-f60281969ada49ae89e3d44c3002078e",
       "trace": {
-        "trace_id": "ae5a314bf018deaa4bf54804bcf320ee",
-        "kind": "langfuse",
+        "trace_id": "local-f60281969ada49ae89e3d44c3002078e",
+        "kind": "local",
         "name": "rag-12",
         "input": "How far ahead should flights be booked through the travel desk, and which cabin class applies to flights shorter than eight hours?",
         "output": {
-          "answer": "At least 10 days before departure, Economy class is used for all flights shorter than eight hours.",
+          "answer": "At least 10 days before departure, and Economy class applies to flights shorter than 8 hours.",
           "citations": [
             "Travel_Policy.pdf"
           ],
-          "answer_days": null,
+          "answer_days": 10,
           "refused": false,
           "retrieved": [
             "Remote_Work_Policy.md",
             "Travel_Policy.pdf"
           ]
         },
-        "status": "sdk_observation_created_delivery_unverified",
-        "latency_ms": 7708,
-        "created_at": "2026-12-22T07:36:20+00:00"
+        "status": "local_recorded",
+        "latency_ms": 4265,
+        "created_at": "2026-12-22T09:53:18+00:00"
       },
       "output": {
-        "answer": "At least 10 days before departure, Economy class is used for all flights shorter than eight hours.",
+        "answer": "At least 10 days before departure, and Economy class applies to flights shorter than 8 hours.",
         "citations": [
           "Travel_Policy.pdf"
         ],
-        "answer_days": null,
+        "answer_days": 10,
         "refused": false,
         "retrieved": [
           "Remote_Work_Policy.md",
@@ -5253,7 +5253,7 @@
       ]
     }
   ],
-  "updated_at": "2026-12-22T08:03:03+00:00",
+  "updated_at": "2026-12-22T09:53:18+00:00",
   "tracing": {
     "enabled": true,
     "status": "configured_delivery_unverified",
@@ -5272,10 +5272,10 @@
       "retrieval_correct": 15,
       "retrieval_measured": 15,
       "retrieval_pct": 100.0,
-      "avg_latency_ms": 38719.6,
+      "avg_latency_ms": 38967.9,
       "p95_latency_ms": 117571,
-      "tokens_in": 155248,
-      "tokens_out": 14776,
+      "tokens_in": 155351,
+      "tokens_out": 14786,
       "usage_incomplete_cases": 0,
       "total_cost_usd": 0.0,
       "cost_known_cases": 51,
@@ -5318,10 +5318,10 @@
         "retrieval_correct": 15,
         "retrieval_measured": 15,
         "retrieval_pct": 100.0,
-        "avg_latency_ms": 11607.4,
+        "avg_latency_ms": 12311.1,
         "p95_latency_ms": 46823,
-        "tokens_in": 20442,
-        "tokens_out": 1276,
+        "tokens_in": 20545,
+        "tokens_out": 1286,
         "usage_incomplete_cases": 0,
         "total_cost_usd": 0.0,
         "cost_known_cases": 18,
@@ -5860,9 +5860,9 @@
         "retrieval_correct": 2,
         "retrieval_measured": 2,
         "retrieval_pct": 100.0,
-        "avg_latency_ms": 7231.0,
-        "p95_latency_ms": 8082,
-        "tokens_in": 3181,
+        "avg_latency_ms": 7207.0,
+        "p95_latency_ms": 8034,
+        "tokens_in": 3219,
         "tokens_out": 166,
         "usage_incomplete_cases": 0,
         "total_cost_usd": 0.0,
@@ -6080,10 +6080,10 @@
         "retrieval_correct": 1,
         "retrieval_measured": 1,
         "retrieval_pct": 100.0,
-        "avg_latency_ms": 12719.0,
-        "p95_latency_ms": 12719,
-        "tokens_in": 1545,
-        "tokens_out": 66,
+        "avg_latency_ms": 28877.0,
+        "p95_latency_ms": 28877,
+        "tokens_in": 1591,
+        "tokens_out": 77,
         "usage_incomplete_cases": 0,
         "total_cost_usd": 0.0,
         "cost_known_cases": 1,
@@ -6120,10 +6120,10 @@
         "retrieval_correct": 1,
         "retrieval_measured": 1,
         "retrieval_pct": 100.0,
-        "avg_latency_ms": 7708.0,
-        "p95_latency_ms": 7708,
-        "tokens_in": 645,
-        "tokens_out": 64,
+        "avg_latency_ms": 4265.0,
+        "p95_latency_ms": 4265,
+        "tokens_in": 664,
+        "tokens_out": 63,
         "usage_incomplete_cases": 0,
         "total_cost_usd": 0.0,
         "cost_known_cases": 1,

@@ -2,7 +2,7 @@
 
 **Model:** `qwen2.5:1.5b`
 
-**Run timestamp (UTC):** `2026-12-22T08:03:03+00:00`
+**Run timestamp (UTC):** `2026-12-22T09:53:18+00:00`
 
 **Evaluation status:** 51 of 51 cases executed; 0 not executed.
 
@@ -20,7 +20,7 @@ The evaluation exercised the existing Midstone 7 SQL chain, `DocAssistant.query(
 - **Judge:** the judge is the same configured model, called separately. A response without an unambiguous first-line PASS or FAIL is treated as FAIL. This is model-based review, not human annotation.
 - **Latency:** wall-clock time from immediately before case execution to the component/judge response; it excludes loading the process and final report rendering. P95 uses nearest rank: sorted value at `ceil(0.95 × n)`.
 - **Tokens:** counts come only from provider usage metadata. If metadata is absent, counts remain zero and the row is marked `usage_complete: false`; no text-based estimates are made.
-- **Cost:** 0 USD per token (local Ollama/free model policy). Ollama/free model cases cost USD 0.00.
+- **Cost:** unknown: pricing was not configured; costs are null rather than estimated. Ollama/free model cases cost USD 0.00.
 - **Environment:** configured model `qwen2.5:1.5b`; local database connection is read-only; policy documents and indexes are local copies of the recovered Midstone 7 artifacts. MCP status: `not configured/disabled`. No credentials are included in this report.
 - **Reproduction:** configure `DATABASE_URL` as a read-only SQLite URL and the documented `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` variables, then run `python -m eval.eval_runner --rerun --env-file .env`. If outbound Langfuse access is blocked, set `LANGFUSE_TRACING_ENABLED=0`; cases still receive local trace IDs, and no cloud delivery is claimed.
 
@@ -29,7 +29,7 @@ The evaluation exercised the existing Midstone 7 SQL chain, `DocAssistant.query(
 | part | cases | correctness | groundedness | avg_latency_ms | p95_latency_ms | total_cost_usd |
 |---|---:|---:|---:|---:|---:|---:|
 | sql | 18 | 100.0% | - | 13669.9 | 65678 | 0.0 |
-| rag | 18 | 100.0% | 100.0% | 11607.4 | 46823 | 0.0 |
+| rag | 18 | 100.0% | 100.0% | 12311.1 | 46823 | 0.0 |
 | agent | 15 | 80.0% | 100.0% | 101313.8 | 130874 | 0.0 |
 
 Case trace IDs:
@@ -57,12 +57,12 @@ Case trace IDs:
 | rag-04 | rag | 98365b4212a3c36d9c3dd80ff53393e2 |
 | rag-05 | rag | 277096e24b15615b4c1a055965d7d253 |
 | rag-06 | rag | 21f5c64dc6cb4304bc6f77791fb8e2af |
-| rag-07 | rag | 674fbcba2cbacd80927566774caddb09 |
+| rag-07 | rag | local-ff124885c12a4cd7af57bd16d9911f07 |
 | rag-08 | rag | f494f3cfa2006cddc241c38113aecae0 |
-| rag-09 | rag | 8e004588ae249dda7a723c399ffa6193 |
+| rag-09 | rag | local-58214df432e54ebb8ef93805c1a9cdc9 |
 | rag-10 | rag | 6255f87e13d7f901b4d5f1e6a63882c7 |
 | rag-11 | rag | add89b4169dacf9ea15869b277250f30 |
-| rag-12 | rag | ae5a314bf018deaa4bf54804bcf320ee |
+| rag-12 | rag | local-f60281969ada49ae89e3d44c3002078e |
 | rag-13 | rag | 0c230cd130f75a67d34cecfdaba385de |
 | rag-14 | rag | dfdd2e47961319492ac86186b25df1fd |
 | rag-15 | rag | 75278095f47367e5e3176cb14d19f208 |
@@ -119,7 +119,7 @@ Overall case accuracy is **94.1%** across 51 executed cases (48 correct). Pass r
 | milvus | 1 | 100.0% | 100.0% | 95679.0 |
 | monthly_sales | 1 | 100.0% | - | 11646.0 |
 | order_status | 1 | 100.0% | - | 1912.0 |
-| parental_leave | 2 | 100.0% | 100.0% | 7231.0 |
+| parental_leave | 2 | 100.0% | 100.0% | 7207.0 |
 | rag_architectures | 1 | 100.0% | 100.0% | 109724.0 |
 | regional_sales | 1 | 100.0% | - | 8343.0 |
 | remote_work_hours | 1 | 100.0% | 100.0% | 11374.0 |
@@ -130,9 +130,9 @@ Overall case accuracy is **94.1%** across 51 executed cases (48 correct). Pass r
 | revenue_by_country_year | 1 | 100.0% | - | 6310.0 |
 | revenue_by_year | 2 | 100.0% | - | 5525.0 |
 | sick_leave | 1 | 100.0% | 100.0% | 6621.0 |
-| sick_leave_documentation | 1 | 100.0% | 100.0% | 12719.0 |
+| sick_leave_documentation | 1 | 100.0% | 100.0% | 28877.0 |
 | top_selling_product | 1 | 100.0% | - | 5660.0 |
-| travel_booking | 1 | 100.0% | 100.0% | 7708.0 |
+| travel_booking | 1 | 100.0% | 100.0% | 4265.0 |
 | travel_per_diem | 2 | 100.0% | 100.0% | 9917.5 |
 | unsupported_attendance_policy | 1 | 100.0% | 100.0% | 8728.0 |
 | unsupported_external_question | 1 | 100.0% | 100.0% | 19.0 |
@@ -153,7 +153,7 @@ Compound correctness (tools, cited-source count, LLM judge): **80.0%**. Citation
 
 ### Latency and token usage
 
-Across executed cases: 155248 input tokens and 14776 output tokens reported by providers. Usage was incomplete for 0 cases. Average/P95 latency by component is shown above. The slowest component by mean latency was `agent`.
+Across executed cases: 155351 input tokens and 14786 output tokens reported by providers. Usage was incomplete for 0 cases. Average/P95 latency by component is shown above. The slowest component by mean latency was `agent`.
 
 ## Failures
 

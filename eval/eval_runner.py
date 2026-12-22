@@ -25,7 +25,6 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from dotenv import load_dotenv
-from src.rag import _numeric_facts
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent
@@ -65,7 +64,9 @@ def _json_value(value: Any) -> Any:
 
 
 def _numbers(value: Any) -> set[float]:
-    return _numeric_facts(str(value or ""))
+    # Match the Midstone 8 assignment scaffold: expected RAG numbers must be
+    # present as numeric characters in the answer text.
+    return {float(number.replace(",", "")) for number in NUMBER_RE.findall(str(value or ""))}
 
 
 def _same(actual: Any, expected: Any, tolerance: float = 0.01) -> bool:

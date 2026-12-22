@@ -164,11 +164,12 @@ def test_result_validation_rejects_missing_output_field():
         evaluation.validate_result_set({"cases": [row]}, [case])
 
 
-def test_rag_number_extraction_accepts_thousands_separator_before_sentence_punctuation():
+def test_rag_number_extraction_matches_assignment_digit_only_rules():
     assert {1000.0, 10.0, 21.0}.issubset(evaluation._numbers(
         "Receipts above Rs. 1,000. Reimbursements take 10 days; submit within 21 days."
     ))
-    assert 2.0 in evaluation._numbers("A medical certificate is needed after two consecutive days.")
+    assert 2.0 not in evaluation._numbers("A medical certificate is needed after two consecutive days.")
+    assert 2.0 in evaluation._numbers("A medical certificate is needed after 2 consecutive days.")
 
 
 def test_readonly_database_url_is_required():
