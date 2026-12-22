@@ -11,7 +11,7 @@ from src.llm_client import LLMClient
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROMPTS = os.path.join(ROOT, "prompts")
-engine = create_engine(os.getenv("DATABASE_URL", f"sqlite:///{os.path.join(ROOT, 'kaveri.db')}"))
+engine = create_engine(os.getenv("DATABASE_URL") or f"sqlite:///{os.path.join(ROOT, 'kaveri.db')}")
 
 
 def _read(name: str) -> str:

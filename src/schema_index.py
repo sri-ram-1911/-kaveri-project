@@ -53,7 +53,11 @@ def tables_for(question: str, k: int = TOP_K) -> list[str]:
     # slots with semantic matches. The longest required join path is four tables.
     q = question.casefold()
     has_region = bool(re.search(r"\b(region|regional|sales head)\b", q))
-    has_country = bool(re.search(r"\b(country|countries|germany|german|france|india|brazil|canada)\b", q))
+    has_country = bool(re.search(
+        r"\b(country|countries|australia|bangladesh|brazil|canada|france|germany|german|"
+        r"india|italy|japan|malaysia|netherlands|qatar|saudi arabia|singapore|sri lanka|"
+        r"united arab emirates|united kingdom|united states|customers in)\b", q
+    ))
     has_order_metric = bool(re.search(r"\b(order|orders|revenue|sales|sold|units|value|amount)\b", q))
     has_product = bool(re.search(r"\b(product|products|category|categories|item|items)\b", q))
     required: list[str] = []
