@@ -264,6 +264,8 @@ def wikipedia(query: str) -> str:
                (term[:1].isupper() and term.casefold() not in generic))]
     query_terms = {re.sub(r"s$", "", term.casefold()) for term in terms
                    if term.casefold() not in generic}
+    full_terms = {re.sub(r"s$", "", term.casefold()) for term in terms
+                  if term.casefold() not in {"and", "the", "for", "with", "from", "of", "in", "to", "a", "an", "on"}}
     # Broad task instructions often dominate Wikipedia's ranking (for example,
     # "compare approaches" may return an unrelated machine-learning page). Add
     # evidence queries built from the subject terms, keeping actual query terms
@@ -279,11 +281,25 @@ def wikipedia(query: str) -> str:
             search_queries.append(item)
             seen_queries.add(normalized)
     results, seen, checked_titles = [], set(), set()
+    last_error: Exception | None = None
     for search_query in search_queries:
         q = urllib.parse.urlencode({"action": "query", "list": "search", "srsearch": search_query,
-                                    "srlimit": 8, "format": "json"})
-        hits = _get(f"https://en.wikipedia.org/w/api.php?{q}").get("query", {}).get("search", [])
-        for hit in hits:
+                                    "srlimit": 5, "format": "json"})
+        try:
+            hits = _get(f"https://en.wikipedia.org/w/api.php?{q}").get("query", {}).get("search", [])
+        except (HTTPError, URLError, TimeoutError) as error:
+            last_error = error
+            continue
+        ranked_hits = sorted(
+            enumerate(hits),
+            key=lambda pair: (
+                -len({re.sub(r"s$", "", w) for w in re.findall(
+                    r"[a-z0-9]+", f"{pair[1].get('title', '')} {pair[1].get('snippet', '')}".casefold()
+                )} & full_terms),
+                pair[0],
+            ),
+        )
+        for _, hit in ranked_hits:
             title = str(hit.get("title") or "").strip()
             if not title or title.casefold() in checked_titles:
                 continue
@@ -291,7 +307,7 @@ def wikipedia(query: str) -> str:
             page_title = urllib.parse.quote(title.replace(" ", "_"), safe="")
             try:
                 page = _get(f"https://en.wikipedia.org/api/rest_v1/page/summary/{page_title}")
-            except (HTTPError, URLError):
+            except (HTTPError, URLError, TimeoutError):
                 continue
             url = str(page.get("content_urls", {}).get("desktop", {}).get("page") or "").rstrip(".,;:")
             parsed = urlsplit(url)
@@ -314,8 +330,11 @@ def wikipedia(query: str) -> str:
                 break
         if len(results) == 3:
             break
-    return json.dumps(results if results else {"error": "Wikipedia returned no usable page summaries."},
-                      ensure_ascii=False)
+    if results:
+        return json.dumps(results, ensure_ascii=False)
+    if last_error is not None:
+        return json.dumps({"error": _safe_tool_error(last_error)}, ensure_ascii=False)
+    return json.dumps({"error": "Wikipedia returned no usable page summaries."}, ensure_ascii=False)
 
 
 # ── history ──
@@ -348,6 +367,22 @@ def save_run(run: dict, outputs: list[str], tool_call_ids: list[str]) -> None:
 
 
 # ── the agent ──
+
+def _normalize_tool_args(tool_name: str, args: dict) -> dict:
+    """Extract a flat {"query": ...} payload when small models wrap tool args."""
+    if not isinstance(args, dict):
+        return {}
+    if tool_name in {"serpapi_search", "wikipedia"} and "query" not in args:
+        queue = [args]
+        while queue:
+            current = queue.pop(0)
+            for key, value in current.items():
+                if key == "query" and isinstance(value, str) and value.strip():
+                    return {"query": value.strip()}
+                if isinstance(value, dict):
+                    queue.append(value)
+    return args
+
 
 class ResearchAgent:
     def __init__(self, llm=None, use_mcp: bool = False):
@@ -391,9 +426,11 @@ class ResearchAgent:
             }
 
         save_details()
-        reminded_tools: set[str] = set()
+        reminded_counts: dict[str, int] = {}
+        relevance_retried = False
         report = ""
-        for _turn in range(MAX_TOOL_CALLS + MAX_REPORT_REVISIONS + 2):
+        report_error: Exception | None = None
+        for _turn in range(MAX_TOOL_CALLS + MAX_REPORT_REVISIONS + 4):
             ai = (required_model or model).invoke(messages)
             required_model = None
             messages.append(ai)
@@ -418,12 +455,13 @@ class ResearchAgent:
                 missing = [name for name in self.required
                            if (not any(tool_name.startswith("mcp:") for tool_name in used)
                                if name == "mcp" else name not in used)]
-                target = next((name for name in missing if name not in reminded_tools), None)
+                target = next((name for name in missing if reminded_counts.get(name, 0) < 3), None)
                 if target and len(trace) < MAX_TOOL_CALLS:
-                    reminded_tools.add(target)  # force each required tool independently
+                    reminded_counts[target] = reminded_counts.get(target, 0) + 1
                     messages.append(HumanMessage(
-                        f"Your next response must call the registered {target} tool for this research task. "
-                        "Use a string query argument. Do not write the report yet."
+                        f"Your next response must invoke the registered {target} tool using a structured tool call "
+                        f'with argument {{"query": "<search query>"}}. '
+                        "Do not write tool calls as plain text or Markdown and do not write the report yet."
                     ))
                     # A required tool invocation is still an actual provider tool call;
                     # it prevents a prose-only response from silently skipping a rubric-mandated tool.
@@ -434,7 +472,7 @@ class ResearchAgent:
                     continue
                 wikipedia_calls = sum(step["tool"] == "wikipedia" for step in trace)
                 usable_urls = {url for url in urls if urlsplit(url).scheme in {"http", "https"}}
-                if (not target and "wikipedia_relevance_retry" not in reminded_tools
+                if (not target and not relevance_retried
                         and len(usable_urls) < 2 and wikipedia_calls < MAX_WIKIPEDIA_CALLS
                         and len(trace) < MAX_TOOL_CALLS):
                     messages.append(HumanMessage(
@@ -442,16 +480,22 @@ class ResearchAgent:
                         "Make one more actual Wikipedia tool call using the exact named entity or a "
                         "narrower task-specific query. Do not cite unrelated pages and do not write a report yet."
                     ))
-                    reminded_tools.add("wikipedia_relevance_retry")
+                    relevance_retried = True
                     try:
                         required_model = self.llm.bind_tools(registered_tools, tool_choice="wikipedia")
                     except TypeError:
                         required_model = model
                     continue
-                report = _structured_report(self.llm, task, outputs, urls)
+                try:
+                    report = _structured_report(self.llm, task, outputs, urls)
+                except Exception as error:
+                    # Persist the actual tool calls/results even when external
+                    # search failures leave too little evidence to write a report.
+                    report_error = error
                 break
             for call in ai.tool_calls:
                 searches = sum(1 for s in trace if s["tool"] == "serpapi_search")
+                call_args = _normalize_tool_args(str(call["name"]), call.get("args", {}))
                 if len(trace) >= MAX_TOOL_CALLS:
                     out = json.dumps({"error": "tool budget used up; write the report now"})
                     executed = False
@@ -463,13 +507,13 @@ class ResearchAgent:
                     executed = False
                 else:
                     try:
-                        out = str(self.tools[call["name"]].invoke(call["args"]))
+                        out = str(self.tools[call["name"]].invoke(call_args))
                     except Exception as error:
                         out = json.dumps({"error": _safe_tool_error(error)})
                     executed = True
                 label = ("mcp:" + call["name"][4:] if str(call["name"]).startswith("mcp_")
                          else str(call["name"]))
-                trace_input = call["args"].get("query") or json.dumps(call["args"], ensure_ascii=False)
+                trace_input = call_args.get("query") or json.dumps(call_args, ensure_ascii=False)
                 # Preserve every model-issued tool call, including rejected calls and errors.
                 trace.append({"step": len(trace) + 1, "tool": label, "input": trace_input})
                 outputs.append(out)
@@ -492,4 +536,6 @@ class ResearchAgent:
         save_run(run, outputs, tool_call_ids)
         # For the evaluation (midstone 8): what the tools really returned, and the cost in tokens.
         save_details()
+        if report_error is not None:
+            raise report_error
         return {k: run[k] for k in ("run_id", "task", "student_number", "report", "sources", "trace")}
