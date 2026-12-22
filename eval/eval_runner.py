@@ -359,7 +359,8 @@ def validate_result_set(results: dict, cases: list[dict], *, require_complete: b
         missing = REQUIRED_RESULT_FIELDS - set(row)
         if missing:
             raise ValueError(f"{row.get('id')}: missing required result fields {sorted(missing)}")
-        if row.get("part") != known[row["id"]]["part"]:
+        case = known[row["id"]]
+        if row.get("part") != case["part"]:
             raise ValueError(f"{row['id']}: result part does not match the test set")
         if row["trace"].get("trace_id") != row["trace_id"]:
             raise ValueError(f"{row['id']}: trace metadata ID does not match result trace_id")
@@ -367,6 +368,27 @@ def validate_result_set(results: dict, cases: list[dict], *, require_complete: b
             raise ValueError(f"{row['id']}: invalid execution_status")
         if not isinstance(row["output"], (dict, list, str)):
             raise ValueError(f"{row['id']}: output must preserve the component response")
+        if row["part"] == "rag":
+            output = row["output"]
+            if not isinstance(output, dict):
+                raise ValueError(f"{row['id']}: RAG output must be an object")
+            citations = set(output.get("citations") or [])
+            answer = str(output.get("answer") or "")
+            refused = output.get("refused") is True
+            if case["should_refuse"]:
+                refusal_ok = refused and not citations and _genuine_refusal(answer)
+                number_ok = True
+                citation_ok = not citations
+            else:
+                refusal_ok = not refused
+                number_ok = set(float(n) for n in case["expected_numbers"]).issubset(_numbers(answer))
+                citation_ok = set(case["expected_sources"]).issubset(citations)
+            recomputed_correct = refusal_ok and number_ok and citation_ok
+            if row["correct"] is not recomputed_correct:
+                raise ValueError(
+                    f"{row['id']}: saved correct flag ({row['correct']}) does not match "
+                    f"the RAG answer, refusal, number, and citation checks ({recomputed_correct})"
+                )
     if require_complete and set(ids) != set(known):
         missing = sorted(set(known) - set(ids))
         raise ValueError(f"Evaluation is incomplete; missing result rows: {missing}")
