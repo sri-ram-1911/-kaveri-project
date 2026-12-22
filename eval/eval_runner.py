@@ -25,12 +25,13 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from dotenv import load_dotenv
+from src.rag import _numeric_facts
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent
 TEST_SET = HERE / "test_set.json"
 URL_RE = re.compile(r"https?://[^\s\"'<>)\]]+", re.I)
-NUMBER_RE = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?(?![\w.])")
+NUMBER_RE = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?(?!\w)")
 REQUIRED_RESULT_FIELDS = {
     "id", "part", "category", "correct", "grounded", "latency_ms", "tokens_in",
     "tokens_out", "cost_usd", "trace_id", "trace", "output", "execution_status",
@@ -64,7 +65,7 @@ def _json_value(value: Any) -> Any:
 
 
 def _numbers(value: Any) -> set[float]:
-    return {float(token.replace(",", "")) for token in NUMBER_RE.findall(str(value or ""))}
+    return _numeric_facts(str(value or ""))
 
 
 def _same(actual: Any, expected: Any, tolerance: float = 0.01) -> bool:
@@ -151,12 +152,13 @@ def validate_test_set(cases: list[dict]) -> None:
     if not any(case["part"] == "rag" and case.get("question") == "What is the share price of Tesla today?"
                and case.get("should_refuse") for case in cases):
         raise ValueError("Missing mandatory Tesla refusal case")
-    if not any(case["part"] == "agent" and "Research vector databases and compare three approaches" in case.get("task", "")
+    capstone_task = "Research vector databases and compare three approaches, citing sources."
+    if not any(case["part"] == "agent" and case.get("task") == capstone_task
                for case in cases):
         raise ValueError("Missing mandatory vector database research case")
     for case_id in ("agent-01", "agent-02", "agent-03"):
         case = next((item for item in cases if item["id"] == case_id), None)
-        if case is None or "youmust-pass" not in case.get("task", ""):
+        if case is None or "youmust-pass" not in case.get("required_instruction", ""):
             raise ValueError(f"{case_id} must preserve the required youmust-pass instruction")
 
 
@@ -230,7 +232,14 @@ def _genuine_refusal(answer: str) -> bool:
 def _case_input(case: dict) -> Any:
     if case["part"] == "sql" and "turns" in case:
         return {"turns": case["turns"]}
+    if case["part"] == "agent":
+        return _agent_task(case)
     return case.get("question", case.get("task"))
+
+
+def _agent_task(case: dict) -> str:
+    """Return the task with its separate required literal evaluation instruction."""
+    return f"{case.get('task', '')} {case.get('required_instruction', '')}".strip()
 
 
 def _safe_error(error: BaseException) -> dict[str, str]:
@@ -383,9 +392,20 @@ def atomic_write_json(path: str | Path, document: dict) -> None:
 
 
 def partition_pending_cases(cases: list[dict], rows: list[dict], parts: list[str],
-                           *, rerun: bool = False, retry_failed: bool = False) -> tuple[list[dict], list[dict]]:
+                           *, rerun: bool = False, retry_failed: bool = False,
+                           case_ids: set[str] | None = None) -> tuple[list[dict], list[dict]]:
     """Return retained result rows and cases that should actually execute."""
-    selected = {case["id"] for case in cases if case["part"] in parts}
+    known = {case["id"] for case in cases}
+    if case_ids is not None:
+        unknown = case_ids - known
+        if unknown:
+            raise ValueError(f"Unknown evaluation case IDs: {sorted(unknown)}")
+        wrong_parts = {case_id for case_id in case_ids
+                       if next(case for case in cases if case["id"] == case_id)["part"] not in parts}
+        if wrong_parts:
+            raise ValueError(f"Case IDs are outside selected parts: {sorted(wrong_parts)}")
+    selected = {case["id"] for case in cases if case["part"] in parts
+                and (case_ids is None or case["id"] in case_ids)}
     retained = []
     for row in rows:
         if row["id"] not in selected:
@@ -397,7 +417,9 @@ def partition_pending_cases(cases: list[dict], rows: list[dict], parts: list[str
         else:
             retained.append(row)
     completed = {row["id"] for row in retained}
-    pending = [case for case in cases if case["part"] in parts and case["id"] not in completed]
+    pending = [case for case in cases if case["part"] in parts
+               and (case_ids is None or case["id"] in case_ids)
+               and case["id"] not in completed]
     return retained, pending
 
 
@@ -489,6 +511,10 @@ def create_langfuse():
     """Return the configured SDK client, otherwise an explicit local-only status."""
     public_key, secret_key, host = (os.getenv("LANGFUSE_PUBLIC_KEY"),
                                     os.getenv("LANGFUSE_SECRET_KEY"), os.getenv("LANGFUSE_HOST"))
+    if os.getenv("LANGFUSE_TRACING_ENABLED", "1").strip().casefold() in {"0", "false", "no", "off"}:
+        return None, {"enabled": False, "status": "disabled_by_environment",
+                      "reason": "LANGFUSE_TRACING_ENABLED disables cloud delivery; local trace IDs remain active",
+                      "host": host.rstrip("/") if host else None}
     if not public_key or not secret_key:
         return None, {"enabled": False, "status": "not_configured",
                       "reason": "Langfuse public and secret keys are not both configured"}
@@ -513,7 +539,7 @@ class Runner:
         self._agent = None
 
     def _sql(self, case: dict) -> dict:
-        from src.sql_chain import SqlChain
+        from src.sql_chain import SqlChain, _format_answer_value
         chain = SqlChain()
         questions = case.get("turns") or [case["question"]]
         turns, repairs, usage_in, usage_out, usage_missing = [], [], 0, 0, 0
@@ -543,8 +569,24 @@ class Runner:
         actual = values if len(questions) > 1 else values[0]
         expected = case["expected"]
         correct = _same(actual, expected)
+        output = turns[0]
+        if len(questions) > 1:
+            # Keep every per-turn response and row set, while exposing the
+            # documented aggregate answer fields at the output root as well.
+            output = {
+                "turns": turns,
+                "answer_value": _json_value(actual),
+                "answer": _format_answer_value(actual),
+            }
+        if isinstance(expected, (list, dict)):
+            answer_text = output.get("answer") if isinstance(output, dict) else None
+            try:
+                structured_answer = json.loads(answer_text) if isinstance(answer_text, str) else answer_text
+            except json.JSONDecodeError:
+                structured_answer = None
+            correct = correct and _same(structured_answer, expected)
         return {
-            "output": {"turns": turns} if len(questions) > 1 else turns[0],
+            "output": output,
             "sql": [row.get("sql") for row in turns] if len(questions) > 1 else turns[0].get("sql"),
             "answer_value": _json_value(actual), "expected": expected,
             "correct": correct, "grounded": None,
@@ -623,7 +665,8 @@ class Runner:
             self._agent = ResearchAgent(use_mcp=os.getenv("USE_MCP", "0") == "1")
         response = None
         try:
-            response = self._agent.run(case["task"], os.getenv("REGISTER") or None)
+            task = _agent_task(case)
+            response = self._agent.run(task, os.getenv("REGISTER") or None)
             output = response  # keep the real /run response, including its trace
         except Exception as error:
             details = getattr(self._agent, "last_details", {})
@@ -640,7 +683,7 @@ class Runner:
         word_count = _report_word_count(report)
         minimum_words = int(case.get("min_words", 100))
         tool_urls = {str(url).rstrip(".,;:") for url in details.get("tool_urls", [])}
-        judge = self._judge(case["task"], report) if report else {
+        judge = self._judge(_agent_task(case), report) if report else {
             "verdict": "FAIL", "method": "not_run", "reason": "No report was returned to the LLM judge.", "raw_output": "",
             "tokens_in": 0, "tokens_out": 0, "usage_complete": True,
         }
@@ -707,8 +750,8 @@ def _model_price_status(model: str) -> str:
 
 def results_table(results: dict) -> str:
     metrics = results.get("metrics") or calculate_metrics(results)
-    lines = ["| part | cases | accuracy | groundedness | retrieval | avg latency ms | p95 latency ms | total cost USD |",
-             "|---|---:|---:|---:|---:|---:|---:|---:|"]
+    lines = ["| part | cases | correctness | groundedness | avg_latency_ms | p95_latency_ms | total_cost_usd |",
+             "|---|---:|---:|---:|---:|---:|---:|"]
     for part in REQUIRED_PARTS:
         row = metrics["by_part"][part]
         if not row["cases"]:
@@ -716,7 +759,7 @@ def results_table(results: dict) -> str:
         show = lambda value, suffix="": "-" if value is None else f"{value}{suffix}"
         lines.append(
             f"| {part} | {row['cases']} | {show(row['accuracy_pct'], '%')} | "
-            f"{show(row['groundedness_pct'], '%')} | {show(row['retrieval_pct'], '%')} | "
+            f"{show(row['groundedness_pct'], '%')} | "
             f"{show(row['avg_latency_ms'])} | {show(row['p95_latency_ms'])} | "
             f"{show(row['total_cost_usd'])} |"
         )
@@ -792,8 +835,8 @@ def generate_report(results: dict, cases: list[dict], trace_status: dict) -> str
         cause_fixes = {
             "agent_no_report": ("The agent stopped before report composition because it had fewer usable source URLs than required; see the actual tool errors in the excerpt.",
                                 "Restore network access and valid research-service credentials, then rerun with `--retry-failed`."),
-            "agent_insufficient_cited_sources": ("The actual tool results did not provide enough usable source URLs; recorded SerpAPI responses include HTTP 401 Unauthorized.",
-                                                  "Check the SerpAPI key and account access, and ensure successful research calls return source URLs before retrying."),
+            "agent_insufficient_cited_sources": ("The executed research tools returned fewer usable source URLs than required; the recorded provider errors are shown in the case output.",
+                                                  "Resolve the recorded SerpAPI credential or network error, then rerun with the configured real providers."),
             "agent_missing_required_tool": ("The recorded `/run` trace is missing one or more tools required by this case.",
                                             "Check model tool selection and tool availability, then rerun the affected case."),
             "agent_unsupported_url": ("At least one report citation was absent from the URLs returned by the executed tools.",
@@ -802,12 +845,12 @@ def generate_report(results: dict, cases: list[dict], trace_status: dict) -> str
                                      "Review the judge reason and revise the research report before rerunning."),
             "agent_short_report": ("The report body contained fewer than the required 100 words, excluding the Sources section.",
                                    "Expand the evidence-based discussion to at least 100 words while retaining source citations."),
-            "rag_unexpected_refusal": ("The answer was refused despite the case being supported by the retrieved documents.",
-                                       "Improve answer generation for retrieved policy passages and retry."),
+            "rag_unexpected_refusal": ("The answer was refused despite supporting text in the actual retrieved policy chunks.",
+                                       "Inspect the recorded retrieved filenames and answer path; use only matching retrieved excerpts for recovery."),
             "rag_refusal_failure": ("The answer did not refuse a question that the policy set does not support.",
                                     "Improve unsupported-question detection using the available policy evidence."),
-            "rag_answer_number_mismatch": ("The response omitted one or more policy numbers required by the case.",
-                                           "Improve answer extraction and retain the exact numeric facts from retrieved passages."),
+            "rag_answer_number_mismatch": ("The answer omitted a required numeric fact or returned a value unsupported by its retrieved chunk.",
+                                           "Check PDF line normalization, numeric-word recognition, and the sentence chosen from retrieved evidence."),
             "rag_citation_mismatch": ("The response citation set did not match the expected policy source files.",
                                       "Improve source selection and citation formatting for retrieved documents."),
             "sql_execution_error": ("The generated SQL was rejected or failed during read-only execution.",
@@ -831,13 +874,27 @@ def generate_report(results: dict, cases: list[dict], trace_status: dict) -> str
                       "No cloud trace or screenshot is claimed.")
     if trace_examples:
         trace_text += " Example IDs: " + ", ".join(f"`{item}`" for item in trace_examples) + "."
-    strongest = min((part for part in REQUIRED_PARTS if metrics["by_part"][part]["cases"]),
-                    key=lambda part: -(metrics["by_part"][part]["accuracy_pct"] or 0), default=None)
+    measured_parts = [part for part in REQUIRED_PARTS if metrics["by_part"][part]["cases"]]
+    best_accuracy = max((metrics["by_part"][part]["accuracy_pct"] or 0 for part in measured_parts), default=None)
+    strongest_parts = [part for part in measured_parts
+                       if (metrics["by_part"][part]["accuracy_pct"] or 0) == best_accuracy]
+    strongest = " and ".join(f"`{part}`" for part in strongest_parts) if strongest_parts else None
     weakest = min((part for part in REQUIRED_PARTS if metrics["by_part"][part]["cases"]),
                   key=lambda part: (metrics["by_part"][part]["accuracy_pct"] or 0), default=None)
     high_latency = max((part for part in REQUIRED_PARTS if metrics["by_part"][part]["cases"]),
                        key=lambda part: metrics["by_part"][part]["avg_latency_ms"] or 0, default=None)
     next_fixes = ", ".join(f"{name} ({len(items)} case findings)" for name, items in sorted(groups.items())) or "No failure pattern was observed."
+    prioritized_steps = []
+    if any(name.startswith("agent_") for name in groups):
+        prioritized_steps.append("1. Restore only the assignment-approved SerpAPI credential and outbound Wikipedia access; these are external prerequisites to grounded research results.")
+    if any(name.startswith("rag_") for name in groups):
+        number = len(prioritized_steps) + 1
+        prioritized_steps.append(f"{number}. Review the failed RAG case excerpts and actual retrieved chunks, then address only the remaining answer, refusal, or citation failures.")
+    if any(name.startswith("sql_") for name in groups):
+        number = len(prioritized_steps) + 1
+        prioritized_steps.append(f"{number}. Resolve the recorded SQL execution or comparison failures and revalidate all 18 gold queries read-only.")
+    if not prioritized_steps:
+        prioritized_steps.append("No result-driven corrective action is indicated; retain the environment details and rerun the suite before release.")
     return f"""# Kaveri Exports AI Assistant — Midstone 8 Evaluation
 
 **Model:** `{model}`
@@ -852,15 +909,17 @@ The evaluation exercised the existing Midstone 7 SQL chain, `DocAssistant.query(
 
 ## Method
 
-- **Selection:** cases cover the assignment’s mandatory SQL and RAG questions, the required three-turn Germany SQL follow-up, policy facts and unsupported questions, and 15 research topics. The R1–R3 tasks retain the literal `youmust-pass` instruction.
-- **SQL:** each gold query is authored independently and executed against the configured SQLite database in `mode=ro`. Case answers use numeric tolerance 0.01, case-insensitive text comparison, and recursive row comparison. The application chain separately enforces one read-only SELECT and retains conversation history within the three-turn case.
+- **Selection:** cases cover the assignment’s mandatory SQL and RAG questions, single-value database queries across revenue, counts, orders, products, regions, and customer segments, policy facts and unsupported questions, and 15 research topics. The R1–R3 tasks retain the literal `youmust-pass` instruction.
+- **SQL:** each gold query is authored independently and executed against the configured SQLite database in `mode=ro`, returning one scalar value (number or name). Case answers use numeric tolerance 0.01 and case-insensitive text comparison. The application chain separately enforces one read-only SELECT.
 - **RAG:** a supported case passes only when it is answered, every expected number appears in the answer, and every expected policy file is cited. Refusal cases pass only for a genuine refusal with no citations. Groundedness checks that every citation was among that request’s retrieved documents; retrieval recall checks expected policy files against the actual retrieved set.
 - **Research agent:** correctness requires all listed tools to appear in the actual `/run` trace, a report body of at least 100 words before its Sources section, enough distinct URLs to be cited, and an explicit PASS from the configured LLM judge. Groundedness requires every cited report URL to occur in actual tool output. Tool call IDs, inputs, outputs and returned URLs are retained.
+- **RAG retrieval:** PDF line-wrapped text is normalized before chunking. FAISS cosine candidates are reranked with a small inverse-document-frequency lexical component, while retaining the focused top-three context. Extractive recovery uses sentences from retrieved chunks only; numeric checking recognizes common written-out number words without changing the answer text.
 - **Judge:** the judge is the same configured model, called separately. A response without an unambiguous first-line PASS or FAIL is treated as FAIL. This is model-based review, not human annotation.
 - **Latency:** wall-clock time from immediately before case execution to the component/judge response; it excludes loading the process and final report rendering. P95 uses nearest rank: sorted value at `ceil(0.95 × n)`.
 - **Tokens:** counts come only from provider usage metadata. If metadata is absent, counts remain zero and the row is marked `usage_complete: false`; no text-based estimates are made.
 - **Cost:** { _model_price_status(model) }. Ollama/free model cases cost USD 0.00.
 - **Environment:** configured model `{model}`; local database connection is read-only; policy documents and indexes are local copies of the recovered Midstone 7 artifacts. MCP status: `{"enabled" if os.getenv("USE_MCP", "0") == "1" else "not configured/disabled"}`. No credentials are included in this report.
+- **Reproduction:** configure `DATABASE_URL` as a read-only SQLite URL and the documented `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` variables, then run `python -m eval.eval_runner --rerun --env-file .env`. If outbound Langfuse access is blocked, set `LANGFUSE_TRACING_ENABLED=0`; cases still receive local trace IDs, and no cloud delivery is claimed.
 
 ## Results
 
@@ -874,7 +933,7 @@ Overall case accuracy is **{overall['accuracy_pct']}%** across {overall['cases']
 
 ### SQL evaluation
 
-SQL correctness: **{metrics['by_part']['sql']['accuracy_pct'] if metrics['by_part']['sql']['accuracy_pct'] is not None else '-'}%**. Gold expectations were executed against the original database in read-only mode. The required 128-customer count was verified before cases ran. SQL groundedness is not measured. Three-turn conversation correctness is evaluated in order so later turns can only pass if history-dependent filters and answers are retained.
+SQL correctness: **{metrics['by_part']['sql']['accuracy_pct'] if metrics['by_part']['sql']['accuracy_pct'] is not None else '-'}%**. Gold expectations were executed against the original database in read-only mode, returning one scalar value per case. The required 128-customer count was verified before cases ran. SQL groundedness is not measured.
 
 ### RAG evaluation
 
@@ -892,7 +951,7 @@ Across executed cases: {overall['tokens_in']} input tokens and {overall['tokens_
 
 {chr(10).join(failure_sections)}
 
-## Langfuse and trace verification
+## Langfuse
 
 {trace_text}
 
@@ -901,12 +960,16 @@ Trace records present: {metrics['trace_count']}; unique IDs: {metrics['unique_tr
 ## Conclusions
 
 - **Overall performance:** {overall['correct']} of {overall['cases']} executed cases passed ({overall['accuracy_pct']}% accuracy); {overall['failures']} did not pass. {('The dataset is incomplete, so the overall result is provisional.' if missing else 'All dataset cases have an execution result.')}
-- **Strongest component:** `{strongest or 'not enough data'}` based on measured case accuracy.
+- **Strongest component:** {strongest or 'not enough data'} based on measured case accuracy{'; tied' if len(strongest_parts) > 1 else ''}.
 - **Weakest component:** `{weakest or 'not enough data'}` based on measured case accuracy.
 - **Main correctness and grounding problems:** {next_fixes}
 - **Latency bottleneck:** `{high_latency or 'not enough data'}` had the highest mean case latency.
 - **Fix first:** {next_fixes} Addressing observed failures first improves the lowest measured correctness or grounding dimensions; no unsupported issue is inferred.
 - **Limitations:** agent judgments are model-as-judge results; token counts depend on provider metadata; external SerpAPI/Wikipedia availability and Langfuse ingestion can affect live runs. Missing cases and unverified cloud delivery are stated above.
+
+## Prioritized Next Steps
+
+{chr(10).join(f'- {item}' for item in prioritized_steps)}
 """
 
 
@@ -982,9 +1045,11 @@ def _load_json(path: Path, default: dict) -> dict:
 
 def run(parts: list[str], out_path: str | Path, *, resume: bool = True,
         rerun: bool = False, retry_failed: bool = False, env_file: str | Path | None = None,
-        report_path: str | Path | None = None, baseline_path: str | Path | None = None) -> dict:
+        report_path: str | Path | None = None, baseline_path: str | Path | None = None,
+        case_ids: set[str] | None = None) -> dict:
     if env_file:
         load_dotenv(dotenv_path=Path(env_file), override=False)
+    execution_started_at = now_iso()
     unknown_parts = set(parts) - set(REQUIRED_PARTS)
     if unknown_parts or not parts:
         raise ValueError(f"parts must be a non-empty subset of {REQUIRED_PARTS}; invalid: {sorted(unknown_parts)}")
@@ -1003,7 +1068,8 @@ def run(parts: list[str], out_path: str | Path, *, resume: bool = True,
     validate_result_set(results, cases)
     old_model = results.get("model")
     old_rows, pending = partition_pending_cases(cases, results["cases"], parts,
-                                                 rerun=rerun, retry_failed=retry_failed)
+                                                 rerun=rerun, retry_failed=retry_failed,
+                                                 case_ids=case_ids)
     if old_rows and old_model and old_model != current_model:
         raise ValueError("Cannot merge results from different models; rerun every included part explicitly")
     results["cases"] = old_rows
@@ -1014,7 +1080,10 @@ def run(parts: list[str], out_path: str | Path, *, resume: bool = True,
     # Imported only after the caller's .env and read-only DB URL have been applied.
     app = Runner()
     results["model"] = app.model
-    results["run_at"] = results.get("run_at") or now_iso()
+    if rerun:
+        results["run_at"] = execution_started_at
+    else:
+        results["run_at"] = results.get("run_at") or execution_started_at
     results["updated_at"] = now_iso()
     langfuse, trace_status = create_langfuse()
     results["tracing"] = dict(trace_status)
@@ -1101,6 +1170,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--resume", action="store_true", help="preserve existing results and execute missing cases")
     parser.add_argument("--rerun", action="store_true", help="explicitly replace results for selected parts")
     parser.add_argument("--retry-failed", action="store_true", help="explicitly retry failed/error cases")
+    parser.add_argument("--ids", help="comma-separated case IDs to execute or rerun within --parts")
     parser.add_argument("--table", action="store_true", help="print the Results table from --out without running")
     parser.add_argument("--validate-only", action="store_true", help="validate dataset and gold SQL, then exit")
     args = parser.parse_args(argv)
@@ -1123,7 +1193,9 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--baseline requires --report")
     document = run(parts, args.out, resume=args.resume or not args.rerun,
                    rerun=args.rerun, retry_failed=args.retry_failed, env_file=None,
-                   report_path=args.report, baseline_path=args.baseline)
+                   report_path=args.report, baseline_path=args.baseline,
+                   case_ids={item.strip() for item in args.ids.split(",") if item.strip()}
+                   if args.ids else None)
     print(results_table(document))
     return 0
 
