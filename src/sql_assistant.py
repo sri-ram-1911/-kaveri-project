@@ -8,10 +8,13 @@ import re
 from sqlalchemy import create_engine, inspect, text
 
 from src.llm_client import LLMClient
+from src.security import UnsafeSQL, canary_line, check_sql as _security_check_sql, guard_output
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROMPTS = os.path.join(ROOT, "prompts")
-engine = create_engine(os.getenv("DATABASE_URL") or f"sqlite:///{os.path.join(ROOT, 'kaveri.db')}")
+_DEFAULT_DB = os.path.join(ROOT, "kaveri.db").replace("\\", "/")
+_DB_URL = os.getenv("DATABASE_URL") or f"sqlite:///file:{_DEFAULT_DB}?mode=ro&uri=true"
+engine = create_engine(_DB_URL)
 
 
 def _read(name: str) -> str:
@@ -43,28 +46,9 @@ def parse_json(reply: str) -> dict:
     raise ValueError("LLM reply did not contain a valid JSON object")
 
 
-def check_sql(sql: str) -> None:
-    """Allow one SELECT; fail closed on comments, dangerous tokens, or stacking."""
-    if not isinstance(sql, str) or not sql.strip():
-        raise ValueError("SQL must be a non-empty string")
-    scrubbed = re.sub(r"'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|`[^`]*`|\[[^\]]*\]", " ", sql)
-    if "--" in scrubbed or "/*" in scrubbed or "*/" in scrubbed:
-        raise ValueError("SQL comments are not allowed")
-    trimmed = scrubbed.strip()
-    if trimmed.endswith(";"):
-        trimmed = trimmed[:-1].rstrip()
-    if ";" in trimmed:
-        raise ValueError("Multiple SQL statements are not allowed")
-    tokens = re.findall(r"[A-Za-z_][A-Za-z_0-9]*", scrubbed.upper())
-    if not tokens or tokens[0] != "SELECT":
-        raise ValueError("Only a SELECT statement is allowed")
-    forbidden = {"DELETE", "DROP", "UPDATE", "INSERT", "ALTER", "CREATE", "ATTACH",
-                 "PRAGMA", "REPLACE", "VACUUM", "DETACH", "REINDEX", "ANALYZE"}
-    found = forbidden.intersection(tokens)
-    if found:
-        raise ValueError("Forbidden SQL keyword(s): " + ", ".join(sorted(found)))
-    if re.search(r"\bINTO\b", scrubbed, flags=re.I):
-        raise ValueError("SELECT INTO is not allowed")
+def check_sql(sql: str) -> str:
+    """Allow one read-only SELECT (or WITH ... SELECT); fail closed on unsafe SQL."""
+    return _security_check_sql(sql)
 
 
 def run_select(sql: str) -> tuple[list[str], list[list]]:
@@ -86,7 +70,8 @@ class SqlAssistant:
         return parse_json(reply.content)
 
     def write_sql(self, question: str) -> str:
-        messages = [{"role": "system", "content": _read("nl2sql_system.md").replace("{schema}", schema_text())}]
+        system = _read("nl2sql_system.md").replace("{schema}", schema_text()) + "\n\n" + canary_line()
+        messages = [{"role": "system", "content": system}]
         for ex in json.loads(_read("nl2sql_few_shot.json")):
             messages.append({"role": "user", "content": ex["question"]})
             messages.append({"role": "assistant", "content": json.dumps({"sql": ex["sql"]})})
@@ -161,7 +146,7 @@ class SqlAssistant:
         steps.append({"step": "write_sql", "output": {"sql": sql, "repaired": repaired}})
         steps.append({"step": "run_sql", "columns": cols, "rows": rows[:10]})
         said = self._json([
-            {"role": "system", "content": _read("answer_system.md")},
+            {"role": "system", "content": _read("answer_system.md") + "\n\n" + canary_line()},
             {"role": "user", "content": json.dumps({"question": question, "sql": sql,
                                                         "columns": cols, "rows": rows[:10]}, default=str)},
         ])
@@ -172,4 +157,4 @@ class SqlAssistant:
         if isinstance(value, float):
             value = round(value, 2)
         return {"question": question, "sql": sql, "answer_value": value,
-                "answer": str(said.get("answer", "")), "steps": steps}
+                "answer": guard_output(str(said.get("answer", ""))), "steps": steps}
