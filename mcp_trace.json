@@ -1,0 +1,33 @@
+{
+  "run_id": "314d9f419da54d21adfc6752511046a9",
+  "task": "Research vector databases and compare three approaches, citing sources.",
+  "student_number": "TEST-0026",
+  "report": "\"My strategy for picking a vector database: a side-by- ...\" [https://www.reddit.com/r/LangChain/comments/170jigz/my_strategy_for_picking_a_vector_database_a/].\n\"Compare 47+ vector databases across features, performance, and adoption.\" [https://superlinked.com/vector-db-comparison].\n\"Best Vector Databases in 2026: A Complete Comparison ...\" [https://www.firecrawl.dev/blog/best-vector-databases].\n\"Vector database comparison - AWS Prescriptive Guidance\" [https://docs.aws.amazon.com/prescriptive-guidance/latest/choosing-an-aws-vector-database-for-rag-use-cases/vector-db-comparison.html].\n\"Which Vector Database Should You Use?\" [https://medium.com/the-ai-forum/which-vector-database-should-you-use-choosing-the-best-one-for-your-needs-5108ec7ba133].\n\"A vector database, vector store or vector search engine is a database that stores and retrieves embeddings of data in vector space.\" [https://en.wikipedia.org/wiki/Vector_database].\n\"Milvus is a distributed vector database developed by Zilliz.\" [https://en.wikipedia.org/wiki/Milvus_(vector_database)].\n\"ChromaDB or simply Chroma, is an open-source vector database tailored to applications with large language models.\" [https://en.wikipedia.org/wiki/ChromaDB].\n\"My main criteria when choosing vector DB were the speed, scalability, developer experinece, community and price.\" [https://www.reddit.com/r/LangChain/comments/170jigz/my_strategy_for_picking_a_vector_database_a/].\n\nSources:\n- https://www.reddit.com/r/LangChain/comments/170jigz/my_strategy_for_picking_a_vector_database_a/\n- https://superlinked.com/vector-db-comparison\n- https://www.firecrawl.dev/blog/best-vector-databases\n- https://docs.aws.amazon.com/prescriptive-guidance/latest/choosing-an-aws-vector-database-for-rag-use-cases/vector-db-comparison.html\n- https://medium.com/the-ai-forum/which-vector-database-should-you-use-choosing-the-best-one-for-your-needs-5108ec7ba133\n- https://en.wikipedia.org/wiki/Vector_database\n- https://en.wikipedia.org/wiki/Milvus_(vector_database)\n- https://en.wikipedia.org/wiki/ChromaDB",
+  "sources": [
+    "https://www.reddit.com/r/LangChain/comments/170jigz/my_strategy_for_picking_a_vector_database_a/",
+    "https://superlinked.com/vector-db-comparison",
+    "https://www.firecrawl.dev/blog/best-vector-databases",
+    "https://docs.aws.amazon.com/prescriptive-guidance/latest/choosing-an-aws-vector-database-for-rag-use-cases/vector-db-comparison.html",
+    "https://medium.com/the-ai-forum/which-vector-database-should-you-use-choosing-the-best-one-for-your-needs-5108ec7ba133",
+    "https://en.wikipedia.org/wiki/Vector_database",
+    "https://en.wikipedia.org/wiki/Milvus_(vector_database",
+    "https://en.wikipedia.org/wiki/ChromaDB"
+  ],
+  "trace": [
+    {
+      "step": 1,
+      "tool": "serpapi_search",
+      "input": "vector databases approaches comparison"
+    },
+    {
+      "step": 2,
+      "tool": "wikipedia",
+      "input": "vector databases approaches"
+    },
+    {
+      "step": 3,
+      "tool": "mcp:search_docs",
+      "input": "{\"question\": \"vector databases approaches comparison\"}"
+    }
+  ]
+}

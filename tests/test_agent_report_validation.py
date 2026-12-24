@@ -139,7 +139,25 @@ def test_serpapi_authorization_error_is_reported_without_key(monkeypatch, tmp_pa
     assert secret not in result
 
 
-def test_agent_requests_each_missing_required_tool_after_prose_only_turn():
+def test_serpapi_missing_credential_returns_explicit_error(monkeypatch, tmp_path):
+    from src import agent
+
+    monkeypatch.delenv("SERPAPI_API_KEY", raising=False)
+    monkeypatch.setattr(agent, "SEARCH_CACHE", str(tmp_path / "empty-cache.json"))
+
+    result = json.loads(agent.serpapi_search.invoke({"query": "vector databases"}))
+
+    assert result == {"error": "SERPAPI_API_KEY is not set"}
+
+
+def test_agent_requests_each_missing_required_tool_after_prose_only_turn(
+        monkeypatch, tmp_path):
+    from sqlalchemy import text
+    from src import agent
+
+    history_file = tmp_path / "agent-history.db"
+    monkeypatch.setattr(agent, "HISTORY_URL", "sqlite:///" + history_file.as_posix())
+
     class BoundModel:
         def __init__(self, parent, choice=None):
             self.parent, self.choice = parent, choice
@@ -178,3 +196,104 @@ def test_agent_requests_each_missing_required_tool_after_prose_only_turn():
         "forced-serpapi_search", "forced-wikipedia", "forced-wikipedia"]
     assert research.last_details["tool_results"][0]["executed"] is True
     assert len(research.last_details["model_turns"]) == 7
+
+    history = agent.history_engine()
+    try:
+        with history.connect() as connection:
+            run = connection.execute(text(
+                "SELECT report FROM runs ORDER BY started_at DESC LIMIT 1"
+            )).one()
+            steps = connection.execute(text(
+                "SELECT tool, tool_call_id, output FROM steps "
+                "ORDER BY step_no"
+            )).all()
+        assert run.report == ""
+        assert [step.tool_call_id for step in steps] == [
+            "forced-serpapi_search", "forced-wikipedia", "forced-wikipedia"]
+        assert [step.tool for step in steps] == [
+            "serpapi_search", "wikipedia", "wikipedia"]
+        assert all(json.loads(step.output)["link"] == SOURCE_ONE for step in steps)
+    finally:
+        history.dispose()
+
+
+def test_agent_normalizes_nested_query_args_and_retries_missing_tool_twice(monkeypatch, tmp_path):
+    from src import agent
+
+    history_file = tmp_path / "agent-history.db"
+    monkeypatch.setattr(agent, "HISTORY_URL", "sqlite:///" + history_file.as_posix())
+    monkeypatch.setattr(agent, "_structured_report", lambda *_args: f"Report [{SOURCE_ONE}] [{SOURCE_TWO}].\n\nSources:\n- {SOURCE_ONE}\n- {SOURCE_TWO}")
+
+    class BoundModel:
+        def __init__(self, parent, choice=None):
+            self.parent, self.choice = parent, choice
+
+        def invoke(self, _messages):
+            self.parent.turn += 1
+            if self.parent.turn == 1:
+                return AIMessage(content="", tool_calls=[{
+                    "name": "serpapi_search",
+                    "args": {"type": "function", "function": {"serpapi_search": {"query": "vector databases"}}},
+                    "id": "call-serp", "type": "tool_call",
+                }])
+            if self.parent.turn in {2, 3}:
+                return AIMessage(content="**wikipedia {\"query\":\"vector database\"}**")
+            if self.parent.turn == 4:
+                return AIMessage(content="", tool_calls=[{
+                    "name": "wikipedia", "args": {"query": "vector database"},
+                    "id": "call-wiki", "type": "tool_call",
+                }])
+            return AIMessage(content="Done.")
+
+    class FakeLLM:
+        def __init__(self):
+            self.turn = 0
+            self.choices = []
+
+        def bind_tools(self, _tools, tool_choice=None):
+            self.choices.append(tool_choice)
+            return BoundModel(self, tool_choice)
+
+    class FakeTool:
+        def __init__(self, url):
+            self.url = url
+            self.seen = []
+
+        def invoke(self, args):
+            self.seen.append(args)
+            return json.dumps([{"link": self.url, "snippet": "Evidence snippet."}])
+
+    serp = FakeTool(SOURCE_ONE)
+    wiki = FakeTool(SOURCE_TWO)
+    research = ResearchAgent(llm=FakeLLM())
+    research.tools = {"serpapi_search": serp, "wikipedia": wiki}
+
+    result = research.run("Research vector databases", "TEST-0026")
+
+    assert serp.seen == [{"query": "vector databases"}]
+    assert wiki.seen == [{"query": "vector database"}]
+    assert [step["tool"] for step in result["trace"]] == ["serpapi_search", "wikipedia"]
+
+
+def test_wikipedia_survives_single_summary_timeout_and_prefers_matching_snippet(monkeypatch):
+    from src import agent
+
+    def fake_get(url):
+        if "w/api.php?" in url:
+            return {"query": {"search": [
+                {"title": "Milvus", "snippet": "Milvus is a genus of birds of prey."},
+                {"title": "Milvus (vector database)", "snippet": "Milvus vector database deployment and scaling"},
+            ]}}
+        if "Milvus_%28vector_database%29" in url or "Milvus_(vector_database)" in url:
+            return {
+                "title": "Milvus (vector database)",
+                "content_urls": {"desktop": {"page": "https://en.wikipedia.org/wiki/Milvus_(vector_database)"}},
+                "extract": "Milvus is a distributed vector database built for scalable similarity search.",
+            }
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(agent, "_get", fake_get)
+    pages = json.loads(agent.wikipedia.invoke({"query": "Milvus deployment and scaling approaches"}))
+
+    assert len(pages) == 1
+    assert pages[0]["title"] == "Milvus (vector database)"

@@ -113,3 +113,155 @@ def test_document_assistant_rechecks_a_supported_answer_after_first_refusal(monk
     assert result["refused"] is False
     assert result["citations"] == ["Travel_Policy.pdf"]
     assert result["retrieved"] == ["Travel_Policy.pdf"]
+
+
+def test_pdf_line_wrap_is_normalized_before_chunking():
+    pages = rag.read_documents()
+    travel = "\n".join(text for source, _, text in pages if source == "Travel_Policy.pdf")
+    leave = "\n".join(text for source, _, text in pages if source == "Leave_Policy.pdf")
+
+    assert "Rs. 3,000 per day" in travel
+    assert "Paternity leave is 5 working days" in leave
+    assert "medical certificate is needed" in leave.casefold()
+
+
+def test_chunking_keeps_policy_sentences_and_currency_values_together():
+    all_chunks = rag.chunk(rag.read_documents())
+    travel = " ".join(chunk.text for chunk in all_chunks if chunk.source == "Travel_Policy.pdf")
+    expenses = " ".join(chunk.text for chunk in all_chunks if chunk.source == "Expenses_Policy.pdf")
+
+    assert "Rs. 3,000 per day" in travel
+    assert "Meals are reimbursed up to Rs. 900 per day." in expenses
+    assert "above Rs. 1,000." in expenses
+    assert "within 10 working days." in expenses
+
+
+@pytest.mark.parametrize(("question", "source", "fact"), [
+    ("When is a medical certificate required for sick leave?", "Leave_Policy.pdf",
+     "medical certificate is needed for sick leave of more than two consecutive days"),
+    ("How long is paternity leave and when must it be used?", "Leave_Policy.pdf",
+     "Paternity leave is 5 working days"),
+    ("What is the India travel per diem?", "Travel_Policy.pdf", "In India the per diem is Rs. 3,000 per day."),
+    ("How far ahead must flights be booked and what cabin class applies?", "Travel_Policy.pdf",
+     "Flights are booked through the travel desk at least 10 days before departure."),
+    ("How much can I claim each day for meals?", "Expenses_Policy.pdf",
+     "Meals are reimbursed up to Rs. 900 per day."),
+    ("What is the receipt threshold for expense reimbursement?", "Expenses_Policy.pdf",
+     "every item above Rs. 1,000"),
+    ("How soon is reimbursement paid after Finance checks it?", "Expenses_Policy.pdf",
+     "Finance checks the approved claim and pays it into your salary account within 10 working days."),
+])
+def test_targeted_policy_facts_survive_real_document_chunking(question, source, fact):
+    pages = rag.read_documents()
+    candidates = [chunk for chunk in rag.chunk(pages) if chunk.source == source and fact.casefold() in chunk.text.casefold()]
+    assert candidates, f"Expected source fact disappeared from {source}"
+    result = rag._extractive_fallback(question, [(0.8, candidates[0])])
+    assert result is not None
+    assert source in result["citations"]
+    assert fact.casefold() in result["answer"].casefold()
+
+
+def test_written_out_policy_numbers_are_recognized_without_rewriting_answer():
+    answer = "A medical certificate is needed for sick leave of more than two consecutive days."
+
+    assert rag._numeric_facts(answer) == {2.0}
+    assert "two consecutive days" in answer
+
+
+def test_document_assistant_recovers_supported_answer_from_actual_retrieved_evidence(monkeypatch):
+    source = "Leave_Policy.pdf"
+    chunk = rag.Chunk(source, 1,
+                      "[Leave Policy] Annual leave Every permanent employee is entitled to 20 working days of paid annual leave in each calendar year.")
+    monkeypatch.setattr(rag, "retrieve", lambda _question, _k: [(0.8, chunk)])
+
+    class RefusingClient:
+        def chat(self, _messages, stream=False):
+            return type("Reply", (), {"content": json.dumps(rag.REFUSAL)})()
+
+    assistant = rag.DocAssistant(RefusingClient())
+    result = assistant.query("What is the annual leave entitlement?")
+
+    assert result["answer"] == "Annual leave Every permanent employee is entitled to 20 working days of paid annual leave in each calendar year."
+    assert result["citations"] == [source]
+    assert result["refused"] is False
+    assert assistant.last_answer_method == "extractive_fallback"
+
+
+def test_invalid_model_citation_uses_effective_refusal_state_for_recovery(monkeypatch):
+    source = "Leave_Policy.pdf"
+    chunk = rag.Chunk(source, 1,
+                      "[Leave Policy] Annual leave Every permanent employee is entitled to 20 working days of paid annual leave in each calendar year.")
+    monkeypatch.setattr(rag, "retrieve", lambda _question, _k: [(0.8, chunk)])
+
+    class HeaderCitationClient:
+        def chat(self, _messages, stream=False):
+            return type("Reply", (), {"content": json.dumps({
+                "answer": "20 working days of paid annual leave in each calendar year",
+                "citations": ["[Leave Policy] Leave Policy Kaveri Exports"],
+                "answer_days": None, "refused": False,
+            })})()
+
+    assistant = rag.DocAssistant(HeaderCitationClient())
+    result = assistant.query("What is the annual leave entitlement?")
+
+    assert result["answer"].startswith("Annual leave Every permanent employee")
+    assert result["citations"] == [source]
+    assert result["refused"] is False
+    assert assistant.last_answer_method == "extractive_fallback"
+
+
+def test_unsupported_answer_phrase_returns_exact_refusal_contract(monkeypatch):
+    chunk = rag.Chunk("Exit_Policy.pdf", 1, "[Exit Policy] Notice periods are described in this policy.")
+    monkeypatch.setattr(rag, "retrieve", lambda _question, _k: [(0.8, chunk)])
+
+    class UnsupportedClient:
+        def chat(self, _messages, stream=False):
+            return type("Reply", (), {"content": json.dumps({
+                "answer": "The attendance penalty is not specified.",
+                "citations": ["Exit_Policy.pdf"], "answer_days": None, "refused": False,
+            })})()
+
+    result = rag.DocAssistant(UnsupportedClient()).query("What is the attendance penalty?")
+
+    assert result == {"answer": rag.REFUSAL["answer"], "citations": [], "answer_days": None,
+                     "refused": True, "retrieved": ["Exit_Policy.pdf"]}
+
+
+def test_fallback_is_selected_when_procedure_numbers_or_hours_are_missing():
+    claim_question = "How do I claim travel expenses?"
+    claim_fallback = {"answer": "Step 1: start a claim. Step 2: attach receipts above Rs. 1,000. "
+                                "Step 3: submit it. Step 4: Finance pays within 10 days; file within 21 days."}
+    short_claim_answer = {"answer": "Open the portal and create a new claim.", "refused": False}
+    assert rag._needs_extractive_fallback(claim_question, short_claim_answer, claim_fallback)
+
+    hours_question = "What are the core working hours for employees, including those working remotely?"
+    hours_fallback = {"answer": "Everyone is available between 10:00 to 16:00 IST."}
+    unrelated_hours_answer = {"answer": "Remote employees may work from home 3 days a week.", "refused": False}
+    assert rag._needs_extractive_fallback(hours_question, unrelated_hours_answer, hours_fallback)
+
+
+def test_expense_claim_extraction_restores_document_order_and_all_policy_steps():
+    expense_chunks = [chunk for chunk in rag.chunk(rag.read_documents())
+                      if chunk.source == "Expenses_Policy.pdf"]
+    result = rag._extractive_fallback(
+        "How do I claim travel expenses?",
+        [(0.8, chunk) for chunk in reversed(expense_chunks)],
+    )
+
+    assert result is not None
+    assert result["citations"] == ["Expenses_Policy.pdf"]
+    assert set(rag._numeric_facts(result["answer"])) >= {1000.0, 10.0, 21.0}
+    assert all(f"Step {step}:" in result["answer"] for step in range(1, 5))
+
+
+def test_core_hours_fallback_uses_the_two_times_from_remote_policy():
+    chunk = next(chunk for chunk in rag.chunk(rag.read_documents())
+                 if chunk.source == "Remote_Work_Policy.md" and "10:00 to 16:00" in chunk.text)
+    result = rag._extractive_fallback(
+        "What are the core working hours for employees, including those working remotely?",
+        [(0.8, chunk)],
+    )
+
+    assert result is not None
+    assert result["answer"] == "Everyone is available between 10:00 to 16:00 IST, wherever they work."
+    assert result["citations"] == ["Remote_Work_Policy.md"]

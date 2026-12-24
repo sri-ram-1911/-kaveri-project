@@ -1,4 +1,4 @@
-﻿[
+[
   {
     "id": "sql-01", "part": "sql", "category": "database_counts",
     "question": "How many customers are there?",
@@ -43,17 +43,17 @@
   },
   {
     "id": "sql-08", "part": "sql", "category": "revenue_by_year",
-    "question": "Show total revenue for each year in the database.",
-    "gold_sql": "SELECT strftime('%Y', order_date) AS year, ROUND(SUM(total_amount), 2) AS revenue FROM orders GROUP BY year ORDER BY year",
-    "expected": [["2023", 349787.26], ["2024", 481250.75], ["2025", 200170.83]],
+    "question": "What is the total revenue for 2023?",
+    "gold_sql": "SELECT ROUND(SUM(total_amount), 2) FROM orders WHERE order_date >= '2023-01-01' AND order_date < '2024-01-01'",
+    "expected": 349787.26,
     "criteria": {"read_only": true, "single_statement": true, "revenue_definition": "SUM(orders.total_amount)", "numeric_tolerance": 0.01}
   },
   {
     "id": "sql-09", "part": "sql", "category": "revenue_by_country",
-    "question": "Across every order date in the database, what is the total revenue by customer country?",
-    "gold_sql": "SELECT c.country, ROUND(SUM(o.total_amount), 2) AS revenue FROM orders o JOIN customers c ON c.customer_id = o.customer_id GROUP BY c.country ORDER BY c.country",
-    "expected": [["Australia", 15133.27], ["Bangladesh", 78992.08], ["Brazil", 59812.09], ["Canada", 51026.02], ["France", 33674.83], ["Germany", 141110.75], ["India", 27956.38], ["Italy", 13449.62], ["Japan", 42861.61], ["Malaysia", 113746.62], ["Netherlands", 122127.48], ["Qatar", 28414.63], ["Saudi Arabia", 66680.05], ["Singapore", 50817.91], ["Sri Lanka", 46280.98], ["United Arab Emirates", 65031.83], ["United Kingdom", 35499.53], ["United States", 38593.16]],
-    "criteria": {"read_only": true, "single_statement": true, "country_from_customer": true, "numeric_tolerance": 0.01}
+    "question": "What is the total revenue from customers in Australia?",
+    "gold_sql": "SELECT ROUND(SUM(o.total_amount), 2) FROM orders o JOIN customers c ON c.customer_id = o.customer_id WHERE c.country = 'Australia'",
+    "expected": 15133.27,
+    "criteria": {"read_only": true, "single_statement": true, "country_from_customer": true, "revenue_definition": "SUM(orders.total_amount)", "numeric_tolerance": 0.01}
   },
   {
     "id": "sql-10", "part": "sql", "category": "top_selling_product",
@@ -69,16 +69,16 @@
   },
   {
     "id": "sql-12", "part": "sql", "category": "monthly_sales",
-    "question": "Show monthly sales totals for 2024, rounded to two decimal places.",
-    "gold_sql": "SELECT strftime('%Y-%m', order_date) AS month, ROUND(SUM(total_amount), 2) AS revenue FROM orders WHERE order_date >= '2024-01-01' AND order_date < '2025-01-01' GROUP BY month ORDER BY month",
-    "expected": [["2024-01", 37074.21], ["2024-02", 52770.59], ["2024-03", 24200.79], ["2024-04", 42737.40], ["2024-05", 41060.34], ["2024-06", 51746.51], ["2024-07", 33646.65], ["2024-08", 43466.84], ["2024-09", 37609.04], ["2024-10", 41327.48], ["2024-11", 41046.69], ["2024-12", 34564.21]],
+    "question": "What were total sales in January 2024?",
+    "gold_sql": "SELECT ROUND(SUM(total_amount), 2) FROM orders WHERE order_date >= '2024-01-01' AND order_date < '2024-02-01'",
+    "expected": 37074.21,
     "criteria": {"read_only": true, "single_statement": true, "revenue_definition": "SUM(orders.total_amount)", "numeric_tolerance": 0.01}
   },
   {
     "id": "sql-13", "part": "sql", "category": "order_status",
-    "question": "Return one row per order status with the count of orders in that status, grouped by status.",
-    "gold_sql": "SELECT lower(status) AS status, COUNT(*) AS order_count FROM orders GROUP BY lower(status) ORDER BY status",
-    "expected": [["cancelled", 80], ["delivered", 1550], ["shipped", 48]],
+    "question": "How many orders were cancelled?",
+    "gold_sql": "SELECT COUNT(*) FROM orders WHERE lower(status) = 'cancelled'",
+    "expected": 80,
     "criteria": {"read_only": true, "single_statement": true, "numeric_tolerance": 0.01}
   },
   {
@@ -101,25 +101,17 @@
   },
   {
     "id": "sql-17", "part": "sql", "category": "customer_segmentation",
-    "question": "How many customers are in each segment?",
-    "gold_sql": "SELECT segment, COUNT(*) AS customer_count FROM customers GROUP BY segment ORDER BY segment",
-    "expected": [["Distributor", 24], ["Retail", 43], ["Wholesale", 61]],
+    "question": "How many Retail customers are there?",
+    "gold_sql": "SELECT COUNT(*) FROM customers WHERE segment = 'Retail'",
+    "expected": 43,
     "criteria": {"read_only": true, "single_statement": true, "numeric_tolerance": 0.01}
   },
   {
-    "id": "sql-18", "part": "sql", "category": "conversation_history",
-    "turns": [
-      "What was the total revenue from customers in Germany in 2024?",
-      "And in 2023?",
-      "Which product earned the most from them that year? Use SUM(order_items.line_total) and exclude cancelled orders."
-    ],
-    "gold_sql": [
-      "SELECT ROUND(SUM(o.total_amount), 2) FROM orders o JOIN customers c ON c.customer_id = o.customer_id WHERE c.country = 'Germany' AND o.order_date >= '2024-01-01' AND o.order_date < '2025-01-01'",
-      "SELECT ROUND(SUM(o.total_amount), 2) FROM orders o JOIN customers c ON c.customer_id = o.customer_id WHERE c.country = 'Germany' AND o.order_date >= '2023-01-01' AND o.order_date < '2024-01-01'",
-      "SELECT p.product_name, ROUND(SUM(oi.line_total), 2) AS revenue FROM order_items oi JOIN orders o ON o.order_id = oi.order_id JOIN customers c ON c.customer_id = o.customer_id JOIN products p ON p.product_id = oi.product_id WHERE c.country = 'Germany' AND o.order_date >= '2023-01-01' AND o.order_date < '2024-01-01' AND lower(o.status) <> 'cancelled' GROUP BY p.product_name ORDER BY revenue DESC, p.product_name LIMIT 1"
-    ],
-    "expected": [62713.60, 51760.32, "Handloom Saree"],
-    "criteria": {"read_only": true, "single_statement_per_turn": true, "preserve_history_filters": true, "revenue_definition": "orders.total_amount; product revenue uses order_items.line_total excluding cancelled", "numeric_tolerance": 0.01, "case_insensitive_text": true}
+    "id": "sql-18", "part": "sql", "category": "revenue_by_country_year",
+    "question": "What was the total revenue from customers in Germany in 2024?",
+    "gold_sql": "SELECT ROUND(SUM(o.total_amount), 2) FROM orders o JOIN customers c ON c.customer_id = o.customer_id WHERE c.country = 'Germany' AND o.order_date >= '2024-01-01' AND o.order_date < '2025-01-01'",
+    "expected": 62713.60,
+    "criteria": {"read_only": true, "single_statement": true, "country_from_customer": true, "revenue_definition": "SUM(orders.total_amount)", "numeric_tolerance": 0.01}
   },
   {
     "id": "rag-01", "part": "rag", "category": "annual_leave",

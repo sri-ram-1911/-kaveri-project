@@ -2,6 +2,9 @@
 .env
 .env.*
 !.env.example
+canary.txt
+midstone-09-data/
+midstone-09-data.zip
 
 # Local databases and exports
 *.db
