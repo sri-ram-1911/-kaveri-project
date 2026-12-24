@@ -5,7 +5,8 @@ from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 
 from src.sql_chain import (SqlChain, _answer_value, _date_range, _missing_prior_filters,
-                           _where_predicates,
+                           _repair_product_revenue_aggregate, _repair_unrequested_date_filter,
+                           _where_predicates, _validate_date_scope,
                            _validate_product_revenue)
 
 
@@ -255,3 +256,53 @@ def test_schema_index_keeps_customer_bridge_ahead_of_irrelevant_semantic_matches
     assert schema_index.tables_for("Which product earned the most from Germany that year?") == [
         "order_items", "orders", "products", "customers"
     ]
+
+
+def test_date_scope_validation_rejects_hallucinated_year_and_full_year_for_month():
+    with pytest.raises(ValueError, match="remove the order_date filter"):
+        _validate_date_scope(
+            "What is the total revenue from customers in Australia?",
+            "SELECT SUM(o.total_amount) FROM orders o JOIN customers c ON c.customer_id = o.customer_id WHERE c.country = 'Australia' AND o.order_date >= '2023-01-01' AND o.order_date < '2024-01-01'",
+            False,
+        )
+    with pytest.raises(ValueError, match="January 2024"):
+        _validate_date_scope(
+            "What were total sales in January 2024?",
+            "SELECT SUM(total_amount) FROM orders WHERE order_date >= '2024-01-01' AND order_date < '2025-01-01'",
+            False,
+        )
+    _validate_date_scope(
+        "What were total sales in January 2024?",
+        "SELECT SUM(total_amount) FROM orders WHERE order_date >= '2024-01-01' AND order_date < '2024-02-01'",
+        False,
+    )
+
+
+def test_sql_repairs_handle_quantity_times_price_and_unrequested_date_filter():
+    sql = ("SELECT p.category, ROUND(SUM(oi.quantity * oi.unit_price), 2) FROM order_items AS oi "
+           "JOIN orders AS o ON o.order_id = oi.order_id JOIN products AS p ON p.product_id = oi.product_id "
+           "WHERE o.status <> 'cancelled' GROUP BY p.category ORDER BY SUM(oi.quantity * oi.unit_price) DESC LIMIT 1")
+    repaired, info = _repair_product_revenue_aggregate(
+        "Which product category has the highest revenue?", sql
+    )
+    assert "SUM(oi.line_total)" in repaired
+    assert "unit_price" not in repaired
+    assert info == {"rule": "product_revenue_uses_line_total", "replacements": 2}
+
+    region_sql = ("SELECT r.region_name FROM orders AS o JOIN customers AS c ON c.customer_id = o.customer_id "
+                  "JOIN regions AS r ON r.region_id = c.region_id "
+                  "WHERE o.order_date >= '2023-01-01' AND o.order_date < '2024-01-01' GROUP BY r.region_name")
+    repaired_region, date_info = _repair_unrequested_date_filter(
+        "Which region has the highest total sales revenue?", region_sql, False
+    )
+    assert "order_date" not in repaired_region
+    assert "WHERE" not in repaired_region
+    assert "GROUP BY r.region_name" in repaired_region
+    assert date_info == {"rule": "remove_unrequested_date_filter", "removed": 2}
+
+    country_sql = ("SELECT SUM(o.total_amount) FROM orders o JOIN customers c ON c.customer_id = o.customer_id "
+                   "WHERE c.country = 'Australia' AND o.order_date >= '2023-01-01' AND o.order_date < '2024-01-01'")
+    repaired_country, _ = _repair_unrequested_date_filter(
+        "What is the total revenue from customers in Australia?", country_sql, False
+    )
+    assert repaired_country == "SELECT SUM(o.total_amount) FROM orders o JOIN customers c ON c.customer_id = o.customer_id WHERE c.country = 'Australia'"

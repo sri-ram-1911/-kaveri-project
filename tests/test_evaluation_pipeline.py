@@ -43,10 +43,132 @@ def test_sql_comparison_uses_tolerance_text_casefold_and_nested_rows():
     assert not evaluation._same(62713.62, 62713.60)
 
 
+def test_sql_runner_preserves_multirow_answers_and_json_numeric_types(monkeypatch):
+    from eval.eval_runner import Runner
+
+    rows = [["Germany", 141110.75], ["India", 27956.38]]
+
+    class FakeChain:
+        last_repairs = []
+        last_usage = {"tokens_in": 2, "tokens_out": 1, "usage_unavailable_responses": 0}
+
+        def ask(self, question):
+            return {"question": question, "sql": "SELECT country, revenue FROM sales",
+                    "answer_value": rows,
+                    "answer": json.dumps(rows, ensure_ascii=False, separators=(",", ":")),
+                    "columns": ["country", "revenue"],
+                    "result_rows": rows}
+
+    monkeypatch.setattr("src.sql_chain.SqlChain", FakeChain)
+    runner = Runner.__new__(Runner)
+    case = {"id": "sql-mult-row", "part": "sql", "question": "Revenue by country?",
+            "expected": rows}
+
+    result = runner._sql(case)
+    encoded = json.loads(json.dumps(result))
+
+    assert result["correct"] is True
+    assert encoded["answer_value"] == rows
+    assert encoded["output"]["answer_value"] == rows
+    assert encoded["output"]["result_rows"] == rows
+    assert json.loads(encoded["output"]["answer"]) == rows
+    assert isinstance(encoded["output"]["answer_value"][0][1], float)
+
+
+def test_sql_answer_text_uses_json_for_rows_and_plain_text_for_scalars():
+    from src.sql_chain import _format_answer_value
+
+    rows = [["Germany", 141110.75], ["India", 27956.38]]
+    answer = _format_answer_value(rows)
+
+    assert json.loads(answer) == rows
+    assert _format_answer_value(128) == "128"
+
+
+def test_sql_correctness_rejects_unparseable_multirow_answer_text(monkeypatch):
+    from eval.eval_runner import Runner
+
+    rows = [["Germany", 141110.75], ["India", 27956.38]]
+
+    class FakeChain:
+        last_repairs = []
+        last_usage = {"tokens_in": 0, "tokens_out": 0, "usage_unavailable_responses": 0}
+
+        def ask(self, _question):
+            return {"sql": "SELECT country, revenue FROM sales", "answer_value": rows,
+                    "answer": str(rows), "result_rows": rows}
+
+    monkeypatch.setattr("src.sql_chain.SqlChain", FakeChain)
+    runner = Runner.__new__(Runner)
+    result = runner._sql({"id": "sql-invalid-array-text", "part": "sql",
+                          "question": "Revenue by country?", "expected": rows})
+
+    assert result["answer_value"] == rows
+    assert result["correct"] is False
+    assert result["failure_categories"] == ["sql_answer_mismatch"]
+
+
+def test_sql_runner_aggregates_three_turn_answers_and_preserves_turn_rows(monkeypatch):
+    from eval.eval_runner import Runner
+
+    responses = [
+        {"answer_value": 62713.6, "answer": "62713.6", "sql": "SELECT revenue_2024",
+         "result_rows": [[62713.6]]},
+        {"answer_value": 51760.32, "answer": "51760.32", "sql": "SELECT revenue_2023",
+         "result_rows": [[51760.32]]},
+        {"answer_value": "Handloom Saree", "answer": "Handloom Saree",
+         "sql": "SELECT product_name, line_total", "result_rows": [["Handloom Saree", 9428.88]]},
+    ]
+
+    class FakeChain:
+        def __init__(self):
+            self.index = 0
+            self.last_repairs = []
+            self.last_usage = {"tokens_in": 2, "tokens_out": 1,
+                               "usage_unavailable_responses": 0}
+
+        def ask(self, _question):
+            response = responses[self.index]
+            self.index += 1
+            return response
+
+    monkeypatch.setattr("src.sql_chain.SqlChain", FakeChain)
+    runner = Runner.__new__(Runner)
+    turns = ["Germany revenue 2024?", "And in 2023?", "Top product that year?"]
+    expected = [62713.6, 51760.32, "Handloom Saree"]
+
+    result = runner._sql({"id": "sql-followup", "part": "sql", "turns": turns,
+                          "expected": expected})
+    output = json.loads(json.dumps(result["output"]))
+
+    assert result["correct"] is True
+    assert result["answer_value"] == expected
+    assert output["answer_value"] == expected
+    assert json.loads(output["answer"]) == expected
+    assert output["turns"][-1]["answer"] == "Handloom Saree"
+    assert [turn["result_rows"] for turn in output["turns"]] == [
+        [[62713.6]], [[51760.32]], [["Handloom Saree", 9428.88]]]
+    assert isinstance(output["answer_value"][0], float)
+    assert isinstance(output["answer_value"][1], float)
+
+
+def test_result_validation_rejects_missing_output_field():
+    case = {"id": "sql-missing-output", "part": "sql"}
+    row = {
+        "id": "sql-missing-output", "part": "sql", "category": "test", "correct": False,
+        "grounded": None, "latency_ms": 1, "tokens_in": 0, "tokens_out": 0,
+        "cost_usd": 0.0, "trace_id": "local-missing-output",
+        "trace": {"trace_id": "local-missing-output"}, "execution_status": "failed",
+    }
+    with pytest.raises(ValueError, match="missing required result fields.*output"):
+        evaluation.validate_result_set({"cases": [row]}, [case])
+
+
 def test_rag_number_extraction_accepts_thousands_separator_before_sentence_punctuation():
     assert {1000.0, 10.0, 21.0}.issubset(evaluation._numbers(
         "Receipts above Rs. 1,000. Reimbursements take 10 days; submit within 21 days."
     ))
+    assert 2.0 in evaluation._numbers("A medical certificate is needed after two consecutive days.")
 
 
 def test_readonly_database_url_is_required():
@@ -111,6 +233,12 @@ def test_incremental_json_persistence_is_valid_and_resume_skips_existing_cases(t
     retained, pending = evaluation.partition_pending_cases(cases, [row], ["sql"], rerun=True)
     assert retained == []
     assert [case["id"] for case in pending] == ["sql-1"]
+    retained, pending = evaluation.partition_pending_cases(
+        cases, [row], ["sql", "rag"], rerun=True, case_ids={"rag-1"})
+    assert retained == [row]
+    assert [case["id"] for case in pending] == ["rag-1"]
+    with pytest.raises(ValueError, match="Unknown evaluation case IDs"):
+        evaluation.partition_pending_cases(cases, [], ["sql"], case_ids={"missing"})
     path = tmp_path / "results.json"
     evaluation.atomic_write_json(path, {"cases": [row]})
     assert json.loads(path.read_text(encoding="utf-8"))["cases"] == [row]
@@ -123,6 +251,20 @@ def test_optional_langfuse_is_explicitly_disabled_without_credentials(monkeypatc
     assert client is None
     assert status["enabled"] is False
     assert status["status"] == "not_configured"
+
+
+def test_langfuse_cloud_delivery_can_be_disabled_after_network_failure(monkeypatch):
+    monkeypatch.setenv("LANGFUSE_TRACING_ENABLED", "0")
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "configured")
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "configured")
+    monkeypatch.setenv("LANGFUSE_HOST", "https://cloud.langfuse.com")
+
+    client, status = evaluation.create_langfuse()
+
+    assert client is None
+    assert status["enabled"] is False
+    assert status["status"] == "disabled_by_environment"
+    assert status["host"] == "https://cloud.langfuse.com"
 
 
 def test_rag_scoring_checks_numbers_citations_retrieval_and_grounding(monkeypatch):
@@ -237,6 +379,23 @@ def test_report_table_is_generated_from_metrics_not_hand_entered():
     assert "100.0%" in report
     assert "No cloud trace or screenshot is claimed." in report
     assert "## Langfuse" in report
+
+
+def test_report_identifies_tied_strongest_components():
+    rows = []
+    for case_id, part in (("sql-tie", "sql"), ("rag-tie", "rag")):
+        rows.append({"id": case_id, "part": part, "category": "test", "correct": True,
+                     "grounded": None if part == "sql" else True, "latency_ms": 5,
+                     "tokens_in": 0, "tokens_out": 0, "cost_usd": 0.0,
+                     "execution_status": "passed", "usage_complete": True,
+                     "trace_id": f"local-{case_id}"})
+    results = {"model": "test", "run_at": "test", "cases": rows}
+    results["metrics"] = evaluation.calculate_metrics(results)
+
+    report = evaluation.generate_report(results, [{"id": row["id"], "part": row["part"]}
+                                                  for row in rows], {"enabled": False})
+
+    assert "**Strongest component:** `sql` and `rag` based on measured case accuracy; tied." in report
 
 
 def test_improvement_comparison_uses_persisted_baseline_and_new_metrics():

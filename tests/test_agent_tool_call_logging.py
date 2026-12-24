@@ -1,4 +1,5 @@
 import json
+from urllib.error import URLError
 
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import tool
@@ -20,7 +21,7 @@ def test_model_tool_calls_execute_and_persist_results_and_call_ids(tmp_path, mon
     @tool("wikipedia")
     def wikipedia(query: str) -> str:
         """Test error capture from the registered Wikipedia tool."""
-        raise ValueError("fixture lookup failure")
+        raise URLError("outbound Wikipedia access blocked")
 
     call_ids = ["search-call-123", "wiki-call-456"]
 
@@ -48,7 +49,7 @@ def test_model_tool_calls_execute_and_persist_results_and_call_ids(tmp_path, mon
     assert [item["call_id"] for item in run_agent.last_details["tool_results"]] == call_ids
     assert [item["executed"] for item in run_agent.last_details["tool_results"]] == [True, True]
     assert run_agent.last_details["tool_results"][1]["output"] == json.dumps(
-        {"error": "ValueError: fixture lookup failure"})
+        {"error": "URLError: <urlopen error outbound Wikipedia access blocked>"})
     history = agent.history_engine()
     try:
         with history.connect() as connection:
@@ -62,7 +63,7 @@ def test_model_tool_calls_execute_and_persist_results_and_call_ids(tmp_path, mon
         assert json.loads(records[0].output) == {
             "query": "fixture search", "result": "actual search output"}
         assert json.loads(records[1].output) == {
-            "error": "ValueError: fixture lookup failure"}
+            "error": "URLError: <urlopen error outbound Wikipedia access blocked>"}
         assert [step["step"] for step in run["trace"]] == [1, 2]
     finally:
         history.dispose()
